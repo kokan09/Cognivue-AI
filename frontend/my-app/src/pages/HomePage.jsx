@@ -7,7 +7,8 @@ import TechSearchDropdown from '../components/TechSearchDropdown'
 import KnowledgeGraphView from '../components/KnowledgeGraphView'
 import ModuleDetailPanel from '../components/ModuleDetailPanel'
 import CurriculumLoader from '../components/CurriculumLoader'
-import { getKnowledgeGraph, getAllTechnologies } from '../service/curriculumService'
+import { getAllTechnologies, getTechnologyById, getTopicById } from '../service/curriculumService'
+import { generateKnowledgeGraph } from '../service/knowledgeGraphService'
 import '../styles/main.css'
 import '../styles/components.css'
 
@@ -19,6 +20,8 @@ function HomePage({ theme, setTheme }) {
   const [isLoading, setIsLoading] = useState(false)
   const [loadingTitle, setLoadingTitle] = useState('')
   const [pendingGraph, setPendingGraph] = useState(null)
+  const [isGraphReady, setIsGraphReady] = useState(false)
+  const [error, setError] = useState('')
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
 
   const availableTechs = getAllTechnologies()
@@ -38,28 +41,71 @@ function HomePage({ theme, setTheme }) {
     }
   }, [isModalOpen])
 
-  const handleSelectQuery = (queryOrId) => {
+  const handleSelectQuery = async (queryOrId) => {
     if (!queryOrId) {
       setGraphData(null)
       setSelectedConceptId(null)
       setSelectedModule(null)
       setIsModalOpen(false)
+      setError('')
       return
     }
 
-    const graph = getKnowledgeGraph(queryOrId)
-    if (!graph) return
+    const technology = getTechnologyById(queryOrId)
+    const topic = getTopicById(queryOrId)
+    const topicName = technology?.name || topic?.title || String(queryOrId).trim()
 
-    setLoadingTitle(graph.tech?.name || queryOrId)
-    setPendingGraph(graph)
+    setLoadingTitle(topicName)
+    setPendingGraph(null)
+    setIsGraphReady(false)
+    setError('')
     setIsLoading(true)
     setIsModalOpen(false)
+
+    try {
+      const backendGraph = await generateKnowledgeGraph(topicName)
+      const rootNode = backendGraph.nodes.find((node) => node.level === 0)
+      const childNodesByParent = new Map()
+      backendGraph.nodes.forEach((node) => {
+        if (!node.parentId) return
+        const children = childNodesByParent.get(node.parentId) || []
+        children.push(node)
+        childNodesByParent.set(node.parentId, children)
+      })
+
+      const mapNode = (node) => ({
+          id: node.id,
+          label: node.title,
+          description: node.description,
+          level: node.level,
+          parentId: node.parentId,
+          prerequisites: node.prerequisites,
+          subConcepts: (childNodesByParent.get(node.id) || []).map(mapNode)
+        })
+
+      const conceptNodes = backendGraph.nodes
+        .filter((node) => node.id !== rootNode?.id && (node.parentId === rootNode?.id || node.level === 1))
+        .map(mapNode)
+
+      setPendingGraph({
+        tech: {
+          name: backendGraph.rootTopic || topicName,
+          icon: technology?.icon || '⚡'
+        },
+        conceptNodes,
+        edges: backendGraph.edges || []
+      })
+      setIsGraphReady(true)
+    } catch (requestError) {
+      setIsLoading(false)
+      setError(requestError.response?.data?.message || 'Unable to generate this learning roadmap.')
+    }
   }
 
   const handleLoadingComplete = () => {
     if (pendingGraph) {
       setGraphData(pendingGraph)
-      const initialConcept = pendingGraph.initialSelectedTopic || pendingGraph.conceptNodes[0] || null
+      const initialConcept = pendingGraph.conceptNodes[0] || null
       setSelectedConceptId(initialConcept?.id || null)
       setSelectedModule(initialConcept?.modules?.[0] || null)
     }
@@ -102,6 +148,7 @@ function HomePage({ theme, setTheme }) {
         {/* VIEW 1: SEARCH / INPUT PAGE (WHEN NO GRAPH IS ACTIVE) */}
         {!graphData && !isLoading && (
           <div className="curriculum-container search-landing-view fade-in-modules">
+            {error && <p className="auth-error" role="alert">{error}</p>}
             <section className="curriculum-hero-section">
               <div className="curriculum-hero-intro">
                 <p className="eyebrow">
@@ -150,6 +197,7 @@ function HomePage({ theme, setTheme }) {
               techName={loadingTitle}
               techIcon={pendingGraph?.tech?.icon || '⚡'}
               conceptNodes={pendingGraph?.conceptNodes || []}
+              isReady={isGraphReady}
               onComplete={handleLoadingComplete}
             />
           </div>

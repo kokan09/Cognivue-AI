@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 
-function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes = [], onComplete }) {
+function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes = [], isReady = false, onComplete }) {
   const nodes = conceptNodes && conceptNodes.length > 0
     ? conceptNodes
     : [
@@ -14,6 +14,7 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
   const [activeNodeIndex, setActiveNodeIndex] = useState(-1)
   const [progress, setProgress] = useState(10)
   const [terminalLines, setTerminalLines] = useState([])
+  const [animationComplete, setAnimationComplete] = useState(false)
   const terminalRef = useRef(null)
 
   const techTitle = topicName || 'Learning Roadmap'
@@ -68,9 +69,7 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
 
     // When compilation completes, smoothly transition to roadmap
     const completeTimeout = setTimeout(() => {
-      if (onComplete) {
-        onComplete()
-      }
+      setAnimationComplete(true)
     }, SCAN_DURATION + 400)
 
     return () => {
@@ -79,7 +78,13 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
       nodeTimeouts.forEach(clearTimeout)
       clearTimeout(completeTimeout)
     }
-  }, [techTitle, techLabel, totalNodes, nodes, onComplete, SCAN_DURATION])
+  }, [techTitle, techLabel, totalNodes, nodes, SCAN_DURATION])
+
+  useEffect(() => {
+    if (animationComplete && isReady && onComplete) {
+      onComplete()
+    }
+  }, [animationComplete, isReady, onComplete])
 
   // Auto scroll terminal to bottom
   useEffect(() => {

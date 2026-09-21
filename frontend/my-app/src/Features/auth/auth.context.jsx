@@ -14,6 +14,7 @@ export function AuthContextProvider({children}){
             return response;
         }catch(err){
             console.error(err);
+            throw err;
         }
     }
 
@@ -25,6 +26,7 @@ export function AuthContextProvider({children}){
             return response;
         }catch(err){
             console.error(err);
+            throw err;
         }
     }
 

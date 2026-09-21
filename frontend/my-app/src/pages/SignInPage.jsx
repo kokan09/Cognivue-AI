@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import useAuthContext from '../Features/auth/hook/auth.hook'
 import '../styles/auth.css'
 
 function SignInPage() {
@@ -25,17 +26,18 @@ function SignInPage() {
       password: form.elements.password.value
     };
 
-    const resp = await sign_in_user(payload);
-
-    setError('')
     setLoading(true)
+    setError('')
 
-    alert(resp.message);
-
-    setTimeout(() => {
-      setLoading(false)
+    try {
+      const resp = await sign_in_user(payload)
+      alert(resp.message)
       navigate('/home-page')
-    }, 300)
+    } catch (signInError) {
+      setError(signInError.message || 'Unable to sign in. Please try again.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
