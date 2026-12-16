@@ -1,4 +1,5 @@
 import { createKnowledgeGraph } from "../services/knowledgeGraph.service.js";
+import {generateNodeModules,} from "../services/ai.service.js";
 
 /**
  * @route POST /api/knowledge-graph/generate
@@ -27,6 +28,26 @@ export async function createGraph(req, res) {
 
     res.status(500).json({
       message: "Failed to create knowledge graph",
+    });
+  }
+}
+
+export async function createNodeModules(req, res) {
+  const { topic, nodeTitle } = req.body;
+
+  if (!topic || !nodeTitle) {
+    return res.status(400).json({
+      message: "Topic and node title are required",
+    });
+  }
+
+  try {
+    const modules = await generateNodeModules(topic, nodeTitle);
+    return res.status(200).json({ modules });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({
+      message: "Failed to generate learning modules",
     });
   }
 }

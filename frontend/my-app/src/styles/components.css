@@ -4353,6 +4353,31 @@
     flex-direction: column;
 }
 
+.module-generation-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 180px;
+    color: var(--text-secondary);
+    font-size: 14px;
+}
+
+.module-generation-spinner {
+    width: 24px;
+    height: 24px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent-strong);
+    border-radius: 50%;
+    animation: moduleGenerationSpin 0.8s linear infinite;
+}
+
+@keyframes moduleGenerationSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 .module-card-inner-view {
     display: flex;
     flex-direction: column;

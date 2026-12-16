@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import ConceptDetailPanel from './ConceptDetailPanel'
+import { generateNodeModules } from "../service/knowledgeGraphService";
 
 function formatConceptLines(label) {
   if (!label) return { line1: 'Concept', line2: '' }
@@ -61,7 +62,9 @@ function KnowledgeGraphView({
   const [activeSubnode, setActiveSubnode] = useState(null)
   const [activeParentConcept, setActiveParentConcept] = useState(null)
   const [activeModuleType, setActiveModuleType] = useState('concepts')
-
+  const [modulesByNode, setModulesByNode] = useState({});
+  const [modulesLoading, setModulesLoading] = useState(false);
+  const [modulesError, setModulesError] = useState("");
   // Balanced Circular SVG geometry (1000 x 800) - Expansive and fills the screen with zero vertical scrolling
   const viewWidth = 1000
   const viewHeight = 800
@@ -171,12 +174,45 @@ function KnowledgeGraphView({
   }
 
   // Handle clicking a subnode -> Open its interactive learning module modal
-  const handleSubnodeClick = (sub, parent) => {
-    setActiveSubnode(sub)
-    setActiveParentConcept(parent || expandedConcept)
-    setActiveModuleType('concepts')
-    onSelectModule?.(sub, parent)
-  }
+  const handleSubnodeClick = async (sub, parent) => {
+    setActiveSubnode(sub);
+    setActiveParentConcept(parent || expandedConcept);
+    setActiveModuleType("concepts");
+    setModulesError("");
+
+    const cachedModules = modulesByNode[sub.id];
+
+    if (cachedModules) {
+      setActiveSubnode({ ...sub, modules: cachedModules });
+      return;
+    }
+
+    setModulesLoading(true);
+
+    try {
+      const modules = await generateNodeModules(
+        tech?.name || "Programming",
+        sub.label
+      );
+
+      setModulesByNode((current) => ({
+        ...current,
+        [sub.id]: modules,
+      }));
+
+      setActiveSubnode((current) =>
+        current?.id === sub.id ? { ...current, modules } : current
+      );
+    } catch (error) {
+      setModulesError(
+        error.response?.data?.message || "Could not generate modules."
+      );
+    } finally {
+      setModulesLoading(false);
+    }
+
+    onSelectModule?.(sub, parent);
+  };
 
   // Handle collapsing focus
   const handleCollapse = () => {
@@ -669,10 +705,12 @@ function KnowledgeGraphView({
               <ConceptDetailPanel
                 concept={activeParentConcept}
                 subConcept={activeSubnode}
-                techName={tech?.name || 'Technology'}
+                techName={tech?.name || "Technology"}
                 activeModuleType={activeModuleType}
                 onSelectModuleType={setActiveModuleType}
                 onClose={handleCloseDetail}
+                modulesLoading={modulesLoading}
+                modulesError={modulesError}
               />
             </motion.div>
           </div>

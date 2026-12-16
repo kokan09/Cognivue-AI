@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import ModuleOrbitRing, { MODULE_TYPE_META } from './ModuleOrbitRing'
 import ModuleMcqQuiz from './ModuleMcqQuiz'
@@ -16,7 +16,9 @@ function ConceptDetailPanel({
   techName = 'Technology',
   activeModuleType = 'concepts',
   onSelectModuleType,
-  onClose
+  onClose,
+  modulesLoading = false,
+  modulesError = ''
 }) {
   const [copiedKey, setCopiedKey] = useState(null)
   const [completedSteps, setCompletedSteps] = useState({})
@@ -182,15 +184,23 @@ function ConceptDetailPanel({
 
             {/* Content Body based on Module Type */}
             <div className="module-card-body">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={activeModule.type}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                  className="module-card-inner-view"
-                >
+              {modulesLoading ? (
+                <div className="module-generation-loading" role="status">
+                  <span className="module-generation-spinner" aria-hidden="true" />
+                  <span>Generating learning modules...</span>
+                </div>
+              ) : modulesError ? (
+                <p role="alert">{modulesError}</p>
+              ) : (
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activeModule.type}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.2 }}
+                    className="module-card-inner-view"
+                  >
                   {/* TYPE 1: CONCEPTS / THEORY */}
                   {activeModule.type === 'concepts' && (
                     <div className="module-content-block concepts-view">
@@ -329,7 +339,7 @@ function ConceptDetailPanel({
                   {/* TYPE 5: SYNTAX & DEBUGGING CHALLENGE */}
                   {activeModule.type === 'test' && (
                     <div className="module-content-block test-view">
-                      <ModuleSyntaxTest challenge={content} />
+                      <ModuleSyntaxTest testData={content} />
                     </div>
                   )}
 
@@ -376,8 +386,9 @@ function ConceptDetailPanel({
                       </div>
                     </div>
                   )}
-                </motion.div>
-              </AnimatePresence>
+                  </motion.div>
+                </AnimatePresence>
+              )}
             </div>
           </div>
         </main>

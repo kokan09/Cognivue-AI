@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import  { useState, useEffect, useRef } from 'react'
 
 function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes = [], isReady = false, onComplete }) {
   const nodes = conceptNodes && conceptNodes.length > 0
@@ -9,6 +9,9 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
         { id: 'c3', label: 'Data Structures & Logic' },
         { id: 'c4', label: 'Production Workflows' }
       ]
+  // const nodes = conceptNodes || [].length;
+
+  const [nodesCount, setnodesCount] = useState(0);
 
   const totalNodes = nodes.length
   const [activeNodeIndex, setActiveNodeIndex] = useState(-1)
@@ -60,12 +63,13 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
       setProgress((prev) => {
         if (prev >= 100) {
           clearInterval(progressInterval)
+          setnodesCount((prev) => prev++);
           return 100
         }
         const next = prev + Math.floor(Math.random() * 8 + 8)
         return next > 100 ? 100 : next
       })
-    }, 120)
+    }, 900);
 
     // When compilation completes, smoothly transition to roadmap
     const completeTimeout = setTimeout(() => {

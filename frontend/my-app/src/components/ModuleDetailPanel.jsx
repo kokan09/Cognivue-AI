@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import ModuleMcqQuiz from './ModuleMcqQuiz'
 import ModuleSyntaxTest from './ModuleSyntaxTest'
 
@@ -11,7 +11,7 @@ const TYPE_LABELS = {
   project: { name: 'Practical Task & Capstone', icon: '🚀', color: '#D9A77E' }
 }
 
-function ModuleDetailPanel({ module, concept, techName, onClose, onSelectModule }) {
+function ModuleDetailPanel({ module, concept, techName, onClose }) {
   const [copiedMap, setCopiedMap] = useState({})
   const [completedSteps, setCompletedSteps] = useState({})
 
@@ -27,7 +27,7 @@ function ModuleDetailPanel({ module, concept, techName, onClose, onSelectModule 
 
   const content = module.content || {}
   const typeMeta = TYPE_LABELS[module.type] || { name: 'Learning Module', icon: '📌', color: '#F2B880' }
-  const conceptModules = concept?.modules || []
+  // const conceptModules = concept?.modules || []
 
   const handleCopyCode = (code, key = 'default') => {
     if (!code) return
