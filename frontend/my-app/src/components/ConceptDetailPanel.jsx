@@ -153,7 +153,7 @@ function ConceptDetailPanel({
           <div className="concept-orbit-selector-section sidebar-orbit-box">
             <div className="orbit-section-header">
               <span className="orbit-section-tag">MODULE SELECTOR</span>
-              <span className="orbit-section-hint">6 Interactive Modules</span>
+              <span className="orbit-section-hint">5 Interactive Modules</span>
             </div>
 
             <ModuleOrbitRing

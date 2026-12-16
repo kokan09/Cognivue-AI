@@ -4,13 +4,12 @@ import ModuleOrbitNode from './ModuleOrbitNode'
 export const MODULE_TYPE_META = {
   concepts: { icon: '📖', label: 'Theory', color: '#F2B880', fullTitle: 'Theory & Fundamentals' },
   video: { icon: '▶️', label: 'Video', color: '#D9A77E', fullTitle: 'Video Masterclass' },
-  'code-examples': { icon: '💻', label: 'Code', color: '#E58A4F', fullTitle: 'Production Code & Patterns' },
   mcq: { icon: '🎯', label: 'MCQs', color: '#F2B880', fullTitle: 'Interactive Quiz & MCQs' },
   test: { icon: '⚡', label: 'Syntax', color: '#A85F3B', fullTitle: 'Syntax & Debugging Test' },
   project: { icon: '🚀', label: 'Project', color: '#D9A77E', fullTitle: 'Practical Milestone Project' }
 }
 
-const DEFAULT_MODULE_TYPES = ['concepts', 'video', 'code-examples', 'mcq', 'test', 'project']
+const DEFAULT_MODULE_TYPES = ['concepts', 'video', 'mcq', 'test', 'project']
 
 function ModuleOrbitRing({
   modules = [],

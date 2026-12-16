@@ -221,17 +221,16 @@ export async function generateNodes(topic) {
 }
 export async function generateNodeModules(topic, nodeTitle) {
   const resp = await ollamaModuleModel.invoke([
-    new SystemMessage(`Generate concise, accurate learning materials. Return one JSON object with a "modules" array containing exactly these six module types: concepts, video, code-examples, mcq, test, project. Every module has type, title, description, content.
+    new SystemMessage(`Generate concise, accurate learning materials. Return one JSON object with a "modules" array containing exactly these six module types: concepts, video, mcq, test, project. Every module has type, title, description, content.
 
 Content fields:
 - concepts: overview, keyPoints (3 strings), codeSnippet
 - video: videoTitle, videoUrl (empty string), duration, keyTakeaways (3 strings)
-- code-examples: examples (one object with title and code)
 - mcq: questions (2 objects with id, question, options (4 strings), correctIndex (zero-based number), explanation)
 - test: challengeType, instruction, buggyCode, correctSolution, hints (2 strings), quizPrompt, quizOptions (4 strings), correctOptionIndex (zero-based number), quizExplanation
 - project: taskGoal, requirements (3 strings)
 
-Keep prose short and code examples under 8 lines. Ensure all JSON strings are correctly escaped. Do not include markdown or text outside the JSON. Never invent a video URL.`),
+Keep prose short. Ensure all JSON strings are correctly escaped. Do not include markdown or text outside the JSON. Never invent a video URL.`),
     new HumanMessage(`Topic: ${topic}\nNode: ${nodeTitle}`),
   ]);
 
@@ -257,7 +256,6 @@ Keep prose short and code examples under 8 lines. Ensure all JSON strings are co
   const expectedTypes = [
     "concepts",
     "video",
-    "code-examples",
     "mcq",
     "test",
     "project",
