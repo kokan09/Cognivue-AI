@@ -64,7 +64,9 @@ function HomePage({ theme, setTheme }) {
 
     try {
       const backendGraph = await generateKnowledgeGraph(topicName)
-      const rootNode = backendGraph.nodes.find((node) => node.level === 0)
+      const rootNode =
+        backendGraph.nodes.find((node) => node.parentId === null) ||
+        backendGraph.nodes.find((node) => node.level === 0)
       const childNodesByParent = new Map()
       backendGraph.nodes.forEach((node) => {
         if (!node.parentId) return
@@ -84,14 +86,25 @@ function HomePage({ theme, setTheme }) {
         })
 
       const conceptNodes = backendGraph.nodes
-        .filter((node) => node.id !== rootNode?.id && (node.parentId === rootNode?.id || node.level === 1))
+        .filter((node) => node.id !== rootNode?.id && (
+          node.parentId === rootNode?.id || (!rootNode && node.level === 1)
+        ))
         .map(mapNode)
 
       setPendingGraph({
         tech: {
           name: backendGraph.rootTopic || topicName,
-          icon: technology?.icon || '⚡'
+          icon: technology?.icon || '⚡',
+          rootNodeId: rootNode?.id
         },
+        nodes: backendGraph.nodes.map((node) => ({
+          id: node.id,
+          label: node.title,
+          description: node.description,
+          level: node.level,
+          parentId: node.parentId,
+          prerequisites: node.prerequisites || []
+        })),
         conceptNodes,
         edges: backendGraph.edges || []
       })
@@ -363,4 +376,4 @@ function HomePage({ theme, setTheme }) {
   )
 }
 
-export default HomePage
+export default HomePage;

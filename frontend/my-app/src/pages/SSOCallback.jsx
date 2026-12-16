@@ -27,4 +27,4 @@ function SSOCallback() {
   )
 }
 
-export default SSOCallback
+export default SSOCallback;

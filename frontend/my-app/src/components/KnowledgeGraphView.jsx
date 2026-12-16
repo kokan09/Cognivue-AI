@@ -49,7 +49,7 @@ function KnowledgeGraphView({
   onSelectConcept,
   onSelectModule
 }) {
-  const { tech, conceptNodes = [] } = graphData || {}
+  const { tech, nodes = [], conceptNodes = [], edges = [] } = graphData || {}
 
   // 1. Root Core expansion state:
   // Level 0 (false): Only the central MERN Stack / Tech node is displayed with invitation badge
@@ -116,6 +116,55 @@ function KnowledgeGraphView({
       subnodes
     }
   })
+
+  const nodePositions = new Map()
+  if (tech?.rootNodeId) {
+    nodePositions.set(tech.rootNodeId, { x: centerX, y: centerY, radius: 54 })
+  }
+  conceptPositions.forEach((concept) => {
+    nodePositions.set(concept.id, {
+      x: concept.x,
+      y: concept.y,
+      radius: concept.id === expandedConceptId ? 66 : 52
+    })
+  })
+
+  const expandedPosition = conceptPositions.find((concept) => concept.id === expandedConceptId)
+  expandedPosition?.subnodes.forEach((subnode) => {
+    nodePositions.set(subnode.id, {
+      x: expandedPosition.x + subnode.expDx,
+      y: expandedPosition.y + subnode.expDy,
+      radius: 26
+    })
+  })
+
+  const nodeLabels = new Map(nodes.map((node) => [node.id, node.label]))
+  const positionedPrerequisiteEdges = edges
+    .filter((edge) => edge.relationship === 'prerequisite')
+    .map((edge) => ({
+      ...edge,
+      fromPosition: nodePositions.get(edge.from),
+      toPosition: nodePositions.get(edge.to)
+    }))
+    .filter((edge) => edge.fromPosition && edge.toPosition)
+    .map((edge) => {
+      const dx = edge.toPosition.x - edge.fromPosition.x
+      const dy = edge.toPosition.y - edge.fromPosition.y
+      const distance = Math.hypot(dx, dy)
+      if (!distance) return null
+
+      const unitX = dx / distance
+      const unitY = dy / distance
+
+      return {
+        ...edge,
+        startX: edge.fromPosition.x + unitX * edge.fromPosition.radius,
+        startY: edge.fromPosition.y + unitY * edge.fromPosition.radius,
+        endX: edge.toPosition.x - unitX * edge.toPosition.radius,
+        endY: edge.toPosition.y - unitY * edge.toPosition.radius
+      }
+    })
+    .filter(Boolean)
 
   // Sync when selectedConceptId is passed from parent (e.g. sidebar navigation)
   useEffect(() => {
@@ -265,6 +314,18 @@ function KnowledgeGraphView({
               <stop offset="0%" stopColor="var(--surface-alt)" />
               <stop offset="100%" stopColor="var(--surface)" />
             </linearGradient>
+
+            <marker
+              id="prerequisiteArrow"
+              markerWidth="8"
+              markerHeight="8"
+              refX="7"
+              refY="4"
+              orient="auto"
+              markerUnits="strokeWidth"
+            >
+              <path d="M0,0 L8,4 L0,8 z" fill="var(--accent-strong)" />
+            </marker>
           </defs>
 
           {/* BACKGROUND AMBIENT GLOW */}
@@ -359,6 +420,7 @@ function KnowledgeGraphView({
               {isRootExpanded && (
                 <g className="graph-spoke-lines-layer">
                   {conceptPositions.map((pos, idx) => {
+                    if (pos.parentId !== tech?.rootNodeId) return null
                     const isThisExpanded = pos.id === expandedConceptId
                     const isDimmed = isAnyExpanded && !isThisExpanded
 
@@ -398,6 +460,37 @@ function KnowledgeGraphView({
                 </g>
               )}
             </AnimatePresence>
+
+            {/* Backend prerequisite relationships between nodes currently in view */}
+            <g className="graph-prerequisite-edges-layer" pointerEvents="none">
+              {isRootExpanded && positionedPrerequisiteEdges.map((edge, idx) => {
+                const isInExpandedCluster =
+                  edge.from === expandedConceptId ||
+                  edge.to === expandedConceptId ||
+                  expandedPosition?.subnodes.some(
+                    (subnode) => subnode.id === edge.from || subnode.id === edge.to
+                  )
+
+                return (
+                  <motion.line
+                    key={`prerequisite-${edge.from}-${edge.to}-${idx}`}
+                    x1={edge.startX}
+                    y1={edge.startY}
+                    x2={edge.endX}
+                    y2={edge.endY}
+                    className="graph-prerequisite-edge"
+                    markerEnd="url(#prerequisiteArrow)"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: isAnyExpanded && !isInExpandedCluster ? 0.08 : 0.9 }}
+                    transition={{ duration: 0.25 }}
+                  >
+                    <title>
+                      {`${nodeLabels.get(edge.from) || edge.from} is a prerequisite for ${nodeLabels.get(edge.to) || edge.to}`}
+                    </title>
+                  </motion.line>
+                )
+              })}
+            </g>
 
             {/* 4. MAIN CONCEPT NODES & SUBNODES (SPRING ANIMATED RADIAL BLOSSOM) */}
             <AnimatePresence>

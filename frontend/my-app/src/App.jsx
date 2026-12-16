@@ -5,6 +5,7 @@ import SignInPage from './pages/SignInPage'
 import SignUpPage from './pages/SignUpPage'
 import HomePage from './pages/HomePage'
 import { AuthContextProvider } from './Features/auth/auth.context.jsx'
+import { YoutubeContextProvider } from './Features/youtube/youtube.context.jsx'
 
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'dark'
@@ -24,42 +25,44 @@ function App() {
 
   return (
     <AuthContextProvider>
-      <Routes>
-        <Route
-          path="/"
-          element={<LandingPage theme={theme} setTheme={setTheme} />}
-        />
+      <YoutubeContextProvider>
+        <Routes>
+          <Route
+            path="/"
+            element={<LandingPage theme={theme} setTheme={setTheme} />}
+          />
 
-        <Route
-          path="/home-page"
-          element={<HomePage theme={theme} setTheme={setTheme} />}
-        />
+          <Route
+            path="/home-page"
+            element={<HomePage theme={theme} setTheme={setTheme} />}
+          />
 
-        <Route
-          path="/home"
-          element={<HomePage theme={theme} setTheme={setTheme} />}
-        />
+          <Route
+            path="/home"
+            element={<HomePage theme={theme} setTheme={setTheme} />}
+          />
 
-        <Route
-          path="/sign-in/*"
-          element={<SignInPage />}
-        />
+          <Route
+            path="/sign-in/*"
+            element={<SignInPage />}
+          />
 
-        <Route
-          path="/sign-up/*"
-          element={<SignUpPage />}
-        />
+          <Route
+            path="/sign-up/*"
+            element={<SignUpPage />}
+          />
 
-        <Route
-          path="/test-page"
-          element={<HomePage theme={theme} setTheme={setTheme} />}
-        />
+          <Route
+            path="/test-page"
+            element={<HomePage theme={theme} setTheme={setTheme} />}
+          />
 
-        <Route
-          path="*"
-          element={<Navigate replace to="/" />}
-        />
-      </Routes>
+          <Route
+            path="*"
+            element={<Navigate replace to="/" />}
+          />
+        </Routes>
+      </YoutubeContextProvider>
     </AuthContextProvider>
   )
 }

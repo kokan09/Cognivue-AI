@@ -2774,6 +2774,13 @@
     stroke-dasharray: 6 4;
 }
 
+.graph-prerequisite-edge {
+    stroke: var(--accent-strong);
+    stroke-width: 2;
+    stroke-dasharray: 7 4;
+    opacity: 0.9;
+}
+
 .synapse-pulse-dot {
     fill: var(--accent-strong);
     opacity: 0.95;
@@ -3684,6 +3691,99 @@
     overflow: hidden;
     background: #000;
     border: 1px solid var(--border);
+}
+
+.video-search-status,
+.video-search-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-secondary);
+}
+
+.video-search-status {
+    justify-content: flex-start;
+}
+
+.video-search-error {
+    color: var(--text-primary);
+}
+
+.selected-video-title {
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.selected-video-description {
+    margin: 0;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.youtube-results {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.youtube-results h4 {
+    margin: 8px 0 0;
+    color: var(--text-primary);
+}
+
+.youtube-results-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+}
+
+.youtube-result-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px;
+    text-align: left;
+    color: var(--text-primary);
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.youtube-result-card:hover,
+.youtube-result-card.is-selected {
+    border-color: var(--accent, #8b5cf6);
+}
+
+.youtube-result-thumbnail {
+    width: 96px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 5px;
+}
+
+.youtube-result-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.youtube-result-copy strong {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 13px;
+}
+
+.youtube-result-copy span {
+    color: var(--text-secondary);
+    font-size: 12px;
 }
 
 .embedded-video-iframe {

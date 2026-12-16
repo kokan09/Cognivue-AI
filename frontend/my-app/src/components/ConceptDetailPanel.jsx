@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import ModuleOrbitRing, { MODULE_TYPE_META } from './ModuleOrbitRing'
 import ModuleMcqQuiz from './ModuleMcqQuiz'
 import ModuleSyntaxTest from './ModuleSyntaxTest'
+import { useYoutubeVideos } from '../Features/youtube/hook/youtube.hook.js';
 
 /**
  * ConceptDetailPanel (Widescreen Optimized)
@@ -22,8 +23,15 @@ function ConceptDetailPanel({
 }) {
   const [copiedKey, setCopiedKey] = useState(null)
   const [completedSteps, setCompletedSteps] = useState({})
+  const [selectedVideoId, setSelectedVideoId] = useState(null)
   const panelRef = useRef(null)
   const closeBtnRef = useRef(null)
+  const targetNode = subConcept || concept
+  const videoQuery = activeModuleType === 'video' && targetNode
+    ? `${techName} ${targetNode.label || targetNode.title} tutorial`
+    : null
+  const { videos, loading: videosLoading, error: videosError, retry: retryVideos } =
+    useYoutubeVideos(videoQuery)
 
   // Focus management on open
   useEffect(() => {
@@ -44,7 +52,6 @@ function ConceptDetailPanel({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
-  const targetNode = subConcept || concept
   if (!targetNode) return null
 
   // Find module object from targetNode.modules corresponding to activeModuleType
@@ -59,6 +66,10 @@ function ConceptDetailPanel({
   }
 
   const content = activeModule.content || {}
+  const selectedVideo =
+    videos.find((video) => video.videoId === selectedVideoId) ||
+    videos.find((video) => video.videoId === content.videoId) ||
+    videos[0]
   const typeMeta = MODULE_TYPE_META[activeModule.type] || {
     icon: '📌',
     label: 'Module',
@@ -248,41 +259,92 @@ function ConceptDetailPanel({
                   {/* TYPE 2: VIDEO MASTERCLASS */}
                   {activeModule.type === 'video' && (
                     <div className="module-content-block video-view">
-                      <div className="video-player-frame-wrapper">
-                        <iframe
-                          src={content.videoUrl || 'https://www.youtube.com/embed/W-b9KGwVUCE'}
-                          title={content.videoTitle || activeModule.title}
-                          frameBorder="0"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                          className="embedded-video-iframe"
-                        />
-                      </div>
-
-                      <div className="video-meta-details">
-                        <div className="video-meta-row">
-                          <span className="video-instructor">
-                            Instructor: <strong>{content.instructor || 'Cognivue Lead Architect'}</strong>
-                          </span>
-                          <span className="video-duration">
-                            Duration: <strong>{content.duration || '16 mins'}</strong>
-                          </span>
+                      {videosLoading && (
+                        <div className="video-search-status" role="status">
+                          <span className="module-generation-spinner" aria-hidden="true" />
+                          <span>Finding videos for {targetNode.label || targetNode.title}...</span>
                         </div>
+                      )}
 
-                        {content.keyTakeaways && content.keyTakeaways.length > 0 && (
-                          <div className="video-timestamps-box">
-                            <h5>Key Timestamps &amp; Topics</h5>
-                            <ul className="timestamps-list">
-                              {content.keyTakeaways.map((takeaway, i) => (
-                                <li key={i}>
-                                  <span className="time-marker-bullet">⏱</span>
-                                  <span>{takeaway}</span>
-                                </li>
-                              ))}
-                            </ul>
+                      {videosError && (
+                        <div className="video-search-error" role="alert">
+                          <span>{videosError}</span>
+                          <button type="button" className="copy-code-btn" onClick={retryVideos}>
+                            Try again
+                          </button>
+                        </div>
+                      )}
+
+                      {selectedVideo ? (
+                        <>
+                          <div className="video-player-frame-wrapper">
+                            <iframe
+                              src={`https://www.youtube.com/embed/${selectedVideo.videoId}`}
+                              title={selectedVideo.title}
+                              frameBorder="0"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                              className="embedded-video-iframe"
+                            />
                           </div>
-                        )}
-                      </div>
+
+                          <div className="video-meta-details">
+                            <h4 className="selected-video-title">{selectedVideo.title}</h4>
+                            <div className="video-meta-row">
+                              <span className="video-instructor">
+                                Channel: <strong>{selectedVideo.channelTitle}</strong>
+                              </span>
+                              {selectedVideo.publishedAt && (
+                                <span>
+                                  Published: <strong>{new Date(selectedVideo.publishedAt).toLocaleDateString()}</strong>
+                                </span>
+                              )}
+                            </div>
+                            {selectedVideo.description && (
+                              <p className="selected-video-description">{selectedVideo.description}</p>
+                            )}
+                          </div>
+                        </>
+                      ) : !videosLoading && !videosError ? (
+                        content.videoUrl ? (
+                          <div className="video-player-frame-wrapper">
+                            <iframe
+                              src={content.videoUrl}
+                              title={content.videoTitle || activeModule.title}
+                              frameBorder="0"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                              className="embedded-video-iframe"
+                            />
+                          </div>
+                        ) : (
+                          <p className="no-content-msg">No videos were found for this concept.</p>
+                        )
+                      ) : null}
+
+                      {videos.length > 0 && (
+                        <section className="youtube-results" aria-label="Related videos">
+                          <h4>Related videos</h4>
+                          <div className="youtube-results-list">
+                            {videos.map((video) => (
+                              <button
+                                key={video.videoId}
+                                type="button"
+                                className={`youtube-result-card ${selectedVideo?.videoId === video.videoId ? 'is-selected' : ''}`}
+                                onClick={() => setSelectedVideoId(video.videoId)}
+                              >
+                                {video.thumbnail && (
+                                  <img src={video.thumbnail} alt="" className="youtube-result-thumbnail" />
+                                )}
+                                <span className="youtube-result-copy">
+                                  <strong>{video.title}</strong>
+                                  <span>{video.channelTitle}</span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
                     </div>
                   )}
 
