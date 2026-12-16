@@ -3,6 +3,7 @@ import {
   SystemMessage,
   HumanMessage,
 } from "@langchain/core/messages";
+import { z } from "zod";
 
 const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
 
@@ -22,99 +23,201 @@ const ollamaModuleModel = new ChatOllama({
   numPredict: 1800,
 });
 
-export async function generateNodes(topic) {
-  console.log("In ollama AI is Running");
+const graphSchema = z.object({
+    rootTopic: z.string(),
 
-  const resp = await ollamaModel.invoke([
-    new SystemMessage(`
-    You are an expert curriculum designer and knowledge graph generator.
+    nodes: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          description: z.string(),
+          level: z.number().int().min(0),
+          parentId: z.string().nullable(),
+          prerequisites: z.array(z.string()),
+        })
+    ),
 
-    Your  task is to take a learning topic and generate a structured
-    learning graph containing the main topic, its subtopics, and
-    the prerequisite relationships between them.
+    edges: z.array(
+        z.object({
+            from: z.string(),
+            to: z.string(),
+            relationship: z.literal("prerequisite"),
+        })
+    ),
+});
 
-    Rules:
-    1. Start with the main topic as the root node.
-    2. Break the topic into meaningful learning topics.
-    3. Each topic can have subtopics.
-    4. Do not generate unnecessary or unrelated topics.
-    5. Arrange topics from beginner to advanced.
-    6. Identify prerequisite relationships.
-    7. Every node must have a unique id.
-    8. Return ONLY valid JSON.
-    9. Do not include markdown, explanations, or code fences.
+function validateKnowledgeGraph(graph) {
+  const rootNodes = graph.nodes.filter(
+    (node) => node.parentId === null
+  );
 
-    Return JSON in this exact format:
-
-    {
-    "rootTopic": "string",
-    "nodes": [
-        {
-        "id": "string",
-        "title": "string",
-        "description": "string",
-        "level": 0,
-        "parentId": null,
-        "prerequisites": []
-        }
-    ],
-    "edges": [
-        {
-        "from": "string",
-        "to": "string",
-        "relationship": "prerequisite"
-        }
-    ]
-    }
-
-    The root node must have:
-    - level: 0
-    - parentId: null
-    - prerequisites: []
-
-All other nodes must have a parentId.
-`),
-
-    new HumanMessage(`
-      Generate a learning graph for the following topic:
-
-      ${topic}
-`),
-  ]);
-
-
-  const content = Array.isArray(resp.content)
-    ? resp.content
-        .map((block) => (typeof block === "string" ? block : block.text ?? ""))
-        .join("")
-    : resp.content;
-
-  const json = content
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-
-  let graph;
-
-  try {
-    graph = JSON.parse(json);
-  } catch (error) {
-    throw new Error("Ollama returned invalid knowledge graph JSON", {
-      cause: error,
-    });
+  // Exactly one root node
+  if (rootNodes.length !== 1) {
+    throw new Error(
+      `Expected exactly one root node. Found: ${rootNodes.length}`
+    );
   }
 
+  const root = rootNodes[0];
+
+  // Validate root configuration
+  // if (
+  //   root.level !== 0 ||
+  //   root.prerequisites.length !== 0
+  // ) {
+  //   throw new Error("Invalid root node configuration");
+  // }
+
+  // Validate root title
   if (
-    !graph ||
-    typeof graph !== "object" ||
-    typeof graph.rootTopic !== "string" ||
-    !Array.isArray(graph.nodes) ||
-    !Array.isArray(graph.edges)
+    root.title.trim().toLowerCase() !==
+    graph.rootTopic.trim().toLowerCase()
   ) {
-    throw new Error("Ollama returned an invalid knowledge graph structure");
+    throw new Error(
+      `Root title mismatch: ${root.title} !== ${graph.rootTopic}`
+    );
+  }
+
+  // Check unique node IDs
+  const nodeIds = new Set(graph.nodes.map((node) => node.id));
+
+  if (nodeIds.size !== graph.nodes.length) {
+    throw new Error("Duplicate node IDs detected");
+  }
+
+  // Validate parent and prerequisite references
+  for (const node of graph.nodes) {
+    if (node.id !== root.id && node.parentId === null) {
+      throw new Error(`Node ${node.id} has an invalid parent`);
+    }
+
+    if (node.parentId !== null && !nodeIds.has(node.parentId)) {
+      throw new Error(`Invalid parentId in node ${node.id}`);
+    }
+
+    for (const prerequisite of node.prerequisites) {
+      if (!nodeIds.has(prerequisite)) {
+        throw new Error(
+          `Invalid prerequisite ${prerequisite} in node ${node.id}`
+        );
+      }
+    }
+  }
+
+  // Validate edges
+  for (const edge of graph.edges) {
+    if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) {
+      throw new Error("Edge references a non-existing node");
+    }
+
+    if (edge.from === edge.to) {
+      throw new Error("Self-referencing edge detected");
+    }
   }
 
   return graph;
+}
+
+export async function generateNodes(topic) {
+    try {
+      const structuredModel = ollamaModel.withStructuredOutput(graphSchema);
+
+      const graph = await structuredModel.invoke([
+        new SystemMessage(`
+          You are an expert curriculum designer and knowledge graph generator.
+
+          Your task is to generate a COMPLETE learning roadmap for the given topic.
+
+          OUTPUT REQUIREMENTS:
+
+          1. Generate 8-12 meaningful learning nodes.
+          2. Never return an empty nodes array.
+          3. Create exactly ONE root node representing the main topic.
+
+          ROOT NODE:
+          - title must match the requested topic.
+          - level must be 0.
+          - parentId must be null.
+          - prerequisites must be an empty array.
+
+          CHILD NODES:
+          - Every node must have a unique ID.
+          - Every node must have a meaningful title.
+          - Every node must have a concise description.
+          - Every node must have a level greater than 0.
+          - Every node must reference a valid parentId.
+
+          LEARNING STRUCTURE:
+          - Start with beginner concepts.
+          - Progress towards intermediate concepts.
+          - Finish with advanced concepts.
+          - Identify meaningful prerequisites.
+          - Every edge must reference existing node IDs.
+          - Avoid circular dependencies.
+          - Do not generate unrelated topics.
+
+          DESCRIPTION RULES:
+          - Keep descriptions between 1-3 sentences.
+          - Explain what the learner will understand.
+          - Avoid unnecessary quotation marks.
+
+          Generate a complete and logically connected learning graph.
+        `),
+
+        new HumanMessage(`
+          Generate a learning graph for the following topic:
+
+          ${topic}
+        `),
+      ]);
+
+      return graph;
+
+    } catch (error) {
+      console.error("Knowledge Graph Generation Error:", error);
+
+      throw new Error("Failed to generate a valid knowledge graph", {
+        cause: error,
+      });
+    }
+
+
+  // const content = Array.isArray(resp.content)
+  //   ? resp.content
+  //       .map((block) => (typeof block === "string" ? block : block.text ?? ""))
+  //       .join("")
+  //   : resp.content;
+
+  // const json = content
+  //   .replace(/^```(?:json)?\s*/i, "")
+  //   .replace(/\s*```$/, "")
+  //   .trim();
+
+
+
+  // let graph;
+  // console.log(json);
+  
+
+  // try {
+  //   graph = JSON.parse(json);
+  // } catch (error) {
+  //   throw new Error("Ollama returned invalid knowledge graph JSON", {
+  //     cause: error,
+  //   });
+  // }
+
+  // if (
+  //   !graph ||
+  //   typeof graph !== "object" ||
+  //   typeof graph.rootTopic !== "string" ||
+  //   !Array.isArray(graph.nodes) ||
+  //   !Array.isArray(graph.edges)
+  // ) {
+  //   throw new Error("Ollama returned an invalid knowledge graph structure");
+  // }
+
+  // return graph;
 }
 export async function generateNodeModules(topic, nodeTitle) {
   const resp = await ollamaModuleModel.invoke([

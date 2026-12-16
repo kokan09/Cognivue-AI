@@ -4,6 +4,7 @@ import config from "./config/config.js";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import scraperRouter from "./routes/scraper.route.js";
+import youtubeRoutes from "./routes/youtube.route.js";
 
 //Routes
 import authRouter from "./routes/auth.route.js";
@@ -28,6 +29,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/scraper", scraperRouter);
 app.use("/api/courses", courseRoute);
 app.use("/api/knowledge-graph", knowledgeGraphRoutes);
+app.use("/api/youtube", youtubeRoutes);
 
 app.get("/", (req, res) => {
     res.status(200).json({
