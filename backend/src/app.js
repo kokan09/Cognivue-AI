@@ -26,9 +26,13 @@ else app.use(morgan("dev"));
 
 //Routes
 app.use("/api/auth", authRouter);
+//Fetch Web-details
 app.use("/api/scraper", scraperRouter);
-app.use("/api/courses", courseRoute);
+//
+// app.use("/api/courses", courseRoute);
+//
 app.use("/api/knowledge-graph", knowledgeGraphRoutes);
+//Get Youtude Videos
 app.use("/api/youtube", youtubeRoutes);
 
 app.get("/", (req, res) => {

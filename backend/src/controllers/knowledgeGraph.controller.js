@@ -3,6 +3,7 @@ import {generateNodeModules,} from "../services/ai.service.js";
 
 /**
  * @route POST /api/knowledge-graph/generate
+ * @description 
  * @param {topic} req.topic
  * @param {*} res 
  * @returns 

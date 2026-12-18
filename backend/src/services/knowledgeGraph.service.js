@@ -6,15 +6,16 @@ export async function createKnowledgeGraph(topic) {
     if (!topic || typeof topic !== "string" || !topic.trim()) {
     throw new Error("A valid topic is required");
     }
-    const graph = await generateNodes(topic.trim());
 
     const existingGraph = await KnowledgeGraph.findOne({
-      rootTopic: graph.rootTopic,
+      rootTopic: {$regex: topic, $options: "i"},
     });
 
     if (existingGraph) {
       return existingGraph;
     }
+    
+    const graph = await generateNodes(topic.trim());
 
     const newGraph = await KnowledgeGraph.create(graph);
 
