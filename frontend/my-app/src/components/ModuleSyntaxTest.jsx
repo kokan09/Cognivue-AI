@@ -1,10 +1,16 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
+import behaviorTracker from '../service/behaviorTracker'
 
-function ModuleSyntaxTest({ testData }) {
+function ModuleSyntaxTest({ testData, topic, nodeId, nodeTitle }) {
   const [selectedOption, setSelectedOption] = useState(null)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [showSolution, setShowSolution] = useState(false)
   const [showHints, setShowHints] = useState(false)
+  const mountedAtRef = useRef(Date.now())
+  const attemptCountRef = useRef(0)
+  const firstAttemptTimeRef = useRef(null)
+  const hintsShownBeforeRef = useRef(false)
+  const solutionShownBeforeRef = useRef(false)
 
   if (!testData) return null
 
@@ -21,8 +27,43 @@ function ModuleSyntaxTest({ testData }) {
   } = testData
 
   const handleOptionSelect = (idx) => {
+    attemptCountRef.current += 1
+    if (firstAttemptTimeRef.current === null) {
+      firstAttemptTimeRef.current = Math.max(0, Date.now() - mountedAtRef.current)
+    }
+    behaviorTracker.track('test_attempt', {
+      topic,
+      nodeId,
+      nodeTitle,
+      moduleType: 'test',
+      value: {
+        correct: idx === correctOptionIndex,
+        attemptNumber: attemptCountRef.current,
+        hintsShownBefore: hintsShownBeforeRef.current,
+        solutionShownBefore: solutionShownBeforeRef.current,
+        timeToFirstAttemptMs: firstAttemptTimeRef.current
+      }
+    })
     setSelectedOption(idx)
     setIsSubmitted(true)
+  }
+
+  const handleToggleHints = () => {
+    const nextShowHints = !showHints
+    const beforeAttempt = attemptCountRef.current === 0
+    if (nextShowHints) hintsShownBeforeRef.current = true
+    behaviorTracker.track('hint_toggle', { topic, nodeId, nodeTitle, moduleType: 'test', value: { beforeAttempt } })
+    setShowHints(nextShowHints)
+  }
+
+  const handleToggleSolution = () => {
+    const nextShowSolution = !showSolution
+    const beforeAttempt = attemptCountRef.current === 0
+    if (nextShowSolution) {
+      solutionShownBeforeRef.current = true
+      behaviorTracker.track('solution_reveal', { topic, nodeId, nodeTitle, moduleType: 'test', value: { beforeAttempt } })
+    }
+    setShowSolution(nextShowSolution)
   }
 
   const isCorrect = isSubmitted && selectedOption === correctOptionIndex
@@ -69,7 +110,7 @@ function ModuleSyntaxTest({ testData }) {
           <button
             type="button"
             className="button button-small button-secondary hint-toggle-btn"
-            onClick={() => setShowHints(!showHints)}
+            onClick={handleToggleHints}
           >
             {showHints ? 'Hide Hints' : '💡 Show Hints'}
           </button>
@@ -79,7 +120,7 @@ function ModuleSyntaxTest({ testData }) {
           <button
             type="button"
             className="button button-small button-secondary solution-toggle-btn"
-            onClick={() => setShowSolution(!showSolution)}
+            onClick={handleToggleSolution}
           >
             {showSolution ? 'Hide Solution' : '👁️ Reveal Solution'}
           </button>

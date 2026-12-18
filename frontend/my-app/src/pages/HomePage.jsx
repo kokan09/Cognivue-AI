@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Lightbulb } from '@theme-toggles/react'
 import '@theme-toggles/react/styles/lightbulb.css'
 import DashboardHeader from '../components/DashboardHeader'
@@ -9,6 +9,8 @@ import ModuleDetailPanel from '../components/ModuleDetailPanel'
 import CurriculumLoader from '../components/CurriculumLoader'
 import { getAllTechnologies, getTechnologyById, getTopicById } from '../service/curriculumService'
 import { generateKnowledgeGraph } from '../service/knowledgeGraphService'
+import behaviorTracker from '../service/behaviorTracker'
+import SaveButton from '../components/SaveButton'
 import '../styles/main.css'
 import '../styles/components.css'
 
@@ -23,6 +25,7 @@ function HomePage({ theme, setTheme }) {
   const [isGraphReady, setIsGraphReady] = useState(false)
   const [error, setError] = useState('')
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+  const prevTopicRef = useRef(null)
 
   const availableTechs = getAllTechnologies()
 
@@ -54,6 +57,9 @@ function HomePage({ theme, setTheme }) {
     const technology = getTechnologyById(queryOrId)
     const topic = getTopicById(queryOrId)
     const topicName = technology?.name || topic?.title || String(queryOrId).trim()
+    behaviorTracker.track('topic_open', { topic: topicName })
+    if (prevTopicRef.current && prevTopicRef.current !== topicName) behaviorTracker.track('topic_switch', { topic: topicName, value: { from: prevTopicRef.current, to: topicName } })
+    prevTopicRef.current = topicName
 
     setLoadingTitle(topicName)
     setPendingGraph(null)
@@ -126,6 +132,7 @@ function HomePage({ theme, setTheme }) {
   }
 
   const handleBackToSearch = () => {
+    behaviorTracker.track('back_to_search', { topic: prevTopicRef.current || graphData?.tech?.name || undefined })
     setGraphData(null)
     setSelectedConceptId(null)
     setSelectedModule(null)
@@ -190,7 +197,7 @@ function HomePage({ theme, setTheme }) {
                       key={tech.id}
                       type="button"
                       className="popular-skill-chip-btn"
-                      onClick={() => handleSelectQuery(tech.id)}
+                      onClick={() => { behaviorTracker.track('search', { topic: tech.name, value: { query: tech.name, source: 'chip' } }); handleSelectQuery(tech.id) }}
                     >
                       <span className="chip-icon">{tech.icon}</span>
                       <span className="chip-name">{tech.name}</span>
@@ -283,6 +290,7 @@ function HomePage({ theme, setTheme }) {
                   <div className="sidebar-eyebrow">
                     <span className="live-graph-dot"></span>
                     <span>INTERACTIVE CURRICULUM</span>
+                    <SaveButton topic={graphData?.tech?.name} nodeId={null} nodeTitle={graphData?.tech?.name} />
                   </div>
                   <h2 className="sidebar-roadmap-heading">
                     {graphData?.tech?.name || 'Technology'} Learning Roadmap

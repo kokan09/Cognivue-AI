@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { searchTechAndTopics, getAllTechnologies } from '../service/curriculumService'
+import behaviorTracker from '../service/behaviorTracker'
 
 function TechSearchDropdown({ onSelectTopic, selectedTopicId }) {
   const [query, setQuery] = useState('')
@@ -40,8 +41,9 @@ function TechSearchDropdown({ onSelectTopic, selectedTopicId }) {
     return () => document.removeEventListener('mousedown', handleOutsideClick)
   }, [])
 
-  const handleSelect = (techOrTopicId) => {
+  const handleSelect = (techOrTopicId, source = 'autocomplete') => {
     if (!techOrTopicId) return
+    behaviorTracker.track('search', { topic: techOrTopicId, value: { query: query.trim() || techOrTopicId, source } })
     onSelectTopic(techOrTopicId)
     setIsOpen(false)
   }
@@ -53,11 +55,11 @@ function TechSearchDropdown({ onSelectTopic, selectedTopicId }) {
 
     // If exact or matched technology exists, pass it, otherwise pass user query
     if (matchedTechnologies.length > 0) {
-      handleSelect(matchedTechnologies[0].id)
+      handleSelect(matchedTechnologies[0].id, 'free_text')
     } else if (suggestions.length > 0) {
-      handleSelect(suggestions[0].topicId)
+      handleSelect(suggestions[0].topicId, 'free_text')
     } else {
-      handleSelect(trimmed)
+      handleSelect(trimmed, 'free_text')
     }
   }
 

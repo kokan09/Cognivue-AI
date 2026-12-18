@@ -4,8 +4,21 @@ import LandingPage from './pages/LandingPage'
 import SignInPage from './pages/SignInPage'
 import SignUpPage from './pages/SignUpPage'
 import HomePage from './pages/HomePage'
+import InsightsPage from './pages/InsightsPage'
 import { AuthContextProvider } from './Features/auth/auth.context.jsx'
 import { YoutubeContextProvider } from './Features/youtube/youtube.context.jsx'
+import useAuthContext from './Features/auth/hook/auth.hook.js'
+import behaviorTracker from './service/behaviorTracker.js'
+
+function BehaviorTrackerSync() {
+  const { user } = useAuthContext()
+
+  useEffect(() => {
+    behaviorTracker.setUser(user)
+  }, [user])
+
+  return null
+}
 
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'dark'
@@ -25,6 +38,7 @@ function App() {
 
   return (
     <AuthContextProvider>
+      <BehaviorTrackerSync />
       <YoutubeContextProvider>
         <Routes>
           <Route
@@ -55,6 +69,11 @@ function App() {
           <Route
             path="/test-page"
             element={<HomePage theme={theme} setTheme={setTheme} />}
+          />
+
+          <Route
+            path="/insights"
+            element={<InsightsPage theme={theme} setTheme={setTheme} />}
           />
 
           <Route

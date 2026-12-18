@@ -4,6 +4,11 @@ import ModuleOrbitRing, { MODULE_TYPE_META } from './ModuleOrbitRing'
 import ModuleMcqQuiz from './ModuleMcqQuiz'
 import ModuleSyntaxTest from './ModuleSyntaxTest'
 import { useYoutubeVideos } from '../Features/youtube/hook/youtube.hook.js';
+import useDwellTimer from '../hooks/useDwellTimer';
+import useScrollDepth from '../hooks/useScrollDepth';
+import behaviorTracker from '../service/behaviorTracker';
+import SaveButton from './SaveButton';
+import TrackedYouTubePlayer from './TrackedYouTubePlayer';
 
 /**
  * ConceptDetailPanel (Widescreen Optimized)
@@ -25,13 +30,78 @@ function ConceptDetailPanel({
   const [completedSteps, setCompletedSteps] = useState({})
   const [selectedVideoId, setSelectedVideoId] = useState(null)
   const panelRef = useRef(null)
+  const moduleContentRef = useRef(null)
   const closeBtnRef = useRef(null)
   const targetNode = subConcept || concept
+  const targetNodeId = targetNode?.id
+  const targetNodeTitle = targetNode?.label || targetNode?.title
+  const { start: startModuleTimer, stop: stopModuleTimer } = useDwellTimer()
+  const { start: startConceptTimer, stop: stopConceptTimer } = useDwellTimer()
+  const prevModuleRef = useRef(null)
+  const modulePointerStartRef = useRef(null)
+  const modulePointerMsRef = useRef(0)
+  const videoPointerStartRef = useRef(null)
+  const videoPointerMsRef = useRef(0)
+  const nodeMetaRef = useRef({ topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle })
+  useEffect(() => {
+    nodeMetaRef.current = { topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle }
+  }, [techName, targetNodeId, targetNodeTitle])
+  useScrollDepth(moduleContentRef, { topic: techName, nodeId: targetNodeId, moduleType: activeModuleType })
   const videoQuery = activeModuleType === 'video' && targetNode
     ? `${techName} ${targetNode.label || targetNode.title} tutorial`
     : null
   const { videos, loading: videosLoading, error: videosError, retry: retryVideos } =
     useYoutubeVideos(videoQuery)
+
+  // Dwell timer for total active time on this concept node
+  useEffect(() => {
+    if (!targetNodeId) return
+    const meta = nodeMetaRef.current
+    startConceptTimer()
+    return () => {
+      const durationMs = stopConceptTimer()
+      behaviorTracker.track('concept_close', { topic: meta.topic, nodeId: meta.nodeId, nodeTitle: meta.nodeTitle, durationMs })
+    }
+  }, [targetNodeId, startConceptTimer, stopConceptTimer])
+
+  // Dwell timer per (node, activeModuleType) + module_switch + quick_leave skip
+  useEffect(() => {
+    if (!targetNodeId || !activeModuleType) return
+    const current = { ...nodeMetaRef.current, moduleType: activeModuleType }
+    if (prevModuleRef.current && prevModuleRef.current.nodeId === current.nodeId && prevModuleRef.current.moduleType !== current.moduleType) {
+      behaviorTracker.track('module_switch', { topic: current.topic, nodeId: current.nodeId, nodeTitle: current.nodeTitle, moduleType: current.moduleType, value: { from: prevModuleRef.current.moduleType, to: current.moduleType } })
+    }
+    prevModuleRef.current = current
+    modulePointerMsRef.current = 0
+    modulePointerStartRef.current = null
+    videoPointerMsRef.current = 0
+    videoPointerStartRef.current = null
+    startModuleTimer()
+    return () => {
+      const durationMs = stopModuleTimer()
+      const now = Date.now()
+      let pointerInsideMs = modulePointerMsRef.current
+      if (modulePointerStartRef.current !== null) {
+        pointerInsideMs += Math.max(0, now - modulePointerStartRef.current)
+      }
+      let videoPointerInsideMs = videoPointerMsRef.current
+      if (videoPointerStartRef.current !== null) {
+        videoPointerInsideMs += Math.max(0, now - videoPointerStartRef.current)
+      }
+      modulePointerMsRef.current = 0
+      modulePointerStartRef.current = null
+      videoPointerMsRef.current = 0
+      videoPointerStartRef.current = null
+      const viewValue = { pointerInsideMs: Math.round(pointerInsideMs) }
+      if (current.moduleType === 'video') {
+        viewValue.videoPointerInsideMs = Math.round(videoPointerInsideMs)
+      }
+      behaviorTracker.track('module_view', { topic: current.topic, nodeId: current.nodeId, nodeTitle: current.nodeTitle, moduleType: current.moduleType, durationMs, value: viewValue })
+      if (durationMs < 5000) {
+        behaviorTracker.track('skip', { topic: current.topic, nodeId: current.nodeId, nodeTitle: current.nodeTitle, moduleType: current.moduleType, value: { reason: 'quick_leave', moduleType: current.moduleType } })
+      }
+    }
+  }, [targetNodeId, activeModuleType, startModuleTimer, stopModuleTimer])
 
   // Focus management on open
   useEffect(() => {
@@ -79,6 +149,7 @@ function ConceptDetailPanel({
 
   const handleCopyCode = (code, key = 'default') => {
     if (!code) return
+    behaviorTracker.track('code_copy', { topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle, moduleType: activeModule.type })
     navigator.clipboard.writeText(code)
     setCopiedKey(key)
     setTimeout(() => {
@@ -87,10 +158,54 @@ function ConceptDetailPanel({
   }
 
   const handleToggleStep = (stepIdx) => {
-    setCompletedSteps(prev => ({
-      ...prev,
-      [stepIdx]: !prev[stepIdx]
-    }))
+    const nextChecked = !completedSteps[stepIdx]
+    const nextSteps = { ...completedSteps, [stepIdx]: nextChecked }
+    const total = content.requirements?.length || 0
+    const done = content.requirements
+      ? content.requirements.reduce((count, _, idx) => count + (nextSteps[idx] ? 1 : 0), 0)
+      : Object.values(nextSteps).filter(Boolean).length
+    behaviorTracker.track('project_step', { topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle, moduleType: 'project', value: { index: stepIdx, checked: nextChecked, done, total } })
+    setCompletedSteps(nextSteps)
+  }
+
+  const handleModuleMouseEnter = () => {
+    if (modulePointerStartRef.current === null) {
+      modulePointerStartRef.current = Date.now()
+    }
+  }
+
+  const handleModuleMouseLeave = () => {
+    if (modulePointerStartRef.current !== null) {
+      modulePointerMsRef.current += Math.max(0, Date.now() - modulePointerStartRef.current)
+      modulePointerStartRef.current = null
+    }
+  }
+
+  const handleVideoMouseEnter = () => {
+    if (videoPointerStartRef.current === null) {
+      videoPointerStartRef.current = Date.now()
+    }
+  }
+
+  const handleVideoMouseLeave = () => {
+    if (videoPointerStartRef.current !== null) {
+      videoPointerMsRef.current += Math.max(0, Date.now() - videoPointerStartRef.current)
+      videoPointerStartRef.current = null
+    }
+  }
+
+  const handleOrbitDelegatedClick = (e) => {
+    const tracked = e.target?.closest?.('[data-track]')
+    if (!tracked) return
+    const target = tracked.getAttribute('data-track')
+    const clickedModule = tracked.getAttribute('data-track-module') || undefined
+    behaviorTracker.track('click', {
+      topic: techName,
+      nodeId: targetNodeId,
+      nodeTitle: targetNodeTitle,
+      moduleType: clickedModule,
+      value: { target, moduleType: clickedModule },
+    })
   }
 
   return (
@@ -133,6 +248,7 @@ function ConceptDetailPanel({
         </div>
 
         <div className="concept-header-right">
+          <SaveButton topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
           <button
             ref={closeBtnRef}
             type="button"
@@ -150,7 +266,7 @@ function ConceptDetailPanel({
       <div className="concept-detail-widescreen-grid">
         {/* LEFT COLUMN: MODULE ORBIT SELECTOR & META CARD */}
         <aside className="detail-sidebar-column">
-          <div className="concept-orbit-selector-section sidebar-orbit-box">
+          <div className="concept-orbit-selector-section sidebar-orbit-box" onClickCapture={handleOrbitDelegatedClick}>
             <div className="orbit-section-header">
               <span className="orbit-section-tag">MODULE SELECTOR</span>
               <span className="orbit-section-hint">5 Interactive Modules</span>
@@ -178,7 +294,12 @@ function ConceptDetailPanel({
 
         {/* RIGHT COLUMN: EXPANSIVE MODULE CONTENT CARD */}
         <main className="detail-main-content-column">
-          <div className="concept-module-content-card widescreen-content-card">
+          <div
+            ref={moduleContentRef}
+            className="concept-module-content-card widescreen-content-card"
+            onMouseEnter={handleModuleMouseEnter}
+            onMouseLeave={handleModuleMouseLeave}
+          >
             {/* Module Sub-Header */}
             <div className="module-card-header">
               <div className="module-card-badge" style={{ borderColor: typeMeta.color }}>
@@ -277,16 +398,15 @@ function ConceptDetailPanel({
 
                       {selectedVideo ? (
                         <>
-                          <div className="video-player-frame-wrapper">
-                            <iframe
-                              src={`https://www.youtube.com/embed/${selectedVideo.videoId}`}
-                              title={selectedVideo.title}
-                              frameBorder="0"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowFullScreen
-                              className="embedded-video-iframe"
-                            />
-                          </div>
+                          <TrackedYouTubePlayer
+                            videoId={selectedVideo.videoId}
+                            title={selectedVideo.title}
+                            topic={techName}
+                            nodeId={targetNodeId}
+                            nodeTitle={targetNodeTitle}
+                            onPointerEnter={handleVideoMouseEnter}
+                            onPointerLeave={handleVideoMouseLeave}
+                          />
 
                           <div className="video-meta-details">
                             <h4 className="selected-video-title">{selectedVideo.title}</h4>
@@ -307,16 +427,15 @@ function ConceptDetailPanel({
                         </>
                       ) : !videosLoading && !videosError ? (
                         content.videoUrl ? (
-                          <div className="video-player-frame-wrapper">
-                            <iframe
-                              src={content.videoUrl}
-                              title={content.videoTitle || activeModule.title}
-                              frameBorder="0"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowFullScreen
-                              className="embedded-video-iframe"
-                            />
-                          </div>
+                          <TrackedYouTubePlayer
+                            fallbackUrl={content.videoUrl}
+                            title={content.videoTitle || activeModule.title}
+                            topic={techName}
+                            nodeId={targetNodeId}
+                            nodeTitle={targetNodeTitle}
+                            onPointerEnter={handleVideoMouseEnter}
+                            onPointerLeave={handleVideoMouseLeave}
+                          />
                         ) : (
                           <p className="no-content-msg">No videos were found for this concept.</p>
                         )
@@ -331,7 +450,10 @@ function ConceptDetailPanel({
                                 key={video.videoId}
                                 type="button"
                                 className={`youtube-result-card ${selectedVideo?.videoId === video.videoId ? 'is-selected' : ''}`}
-                                onClick={() => setSelectedVideoId(video.videoId)}
+                                onClick={() => {
+                                  behaviorTracker.track('video_select', { topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle, moduleType: 'video', value: { videoId: video.videoId } })
+                                  setSelectedVideoId(video.videoId)
+                                }}
                               >
                                 {video.thumbnail && (
                                   <img src={video.thumbnail} alt="" className="youtube-result-thumbnail" />
@@ -394,14 +516,14 @@ function ConceptDetailPanel({
                   {/* TYPE 4: MCQs ASSESSMENT */}
                   {activeModule.type === 'mcq' && (
                     <div className="module-content-block mcq-view">
-                      <ModuleMcqQuiz questions={content.questions || []} />
+                      <ModuleMcqQuiz questions={content.questions || []} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
                     </div>
                   )}
 
                   {/* TYPE 5: SYNTAX & DEBUGGING CHALLENGE */}
                   {activeModule.type === 'test' && (
                     <div className="module-content-block test-view">
-                      <ModuleSyntaxTest testData={content} />
+                      <ModuleSyntaxTest testData={content} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
                     </div>
                   )}
 

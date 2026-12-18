@@ -1,0 +1,3 @@
+export const MOUSE_CHECK_INTERVAL_MS = 120000
+export const MOUSE_CHECK_GRACE_MS = 20000
+export const MOUSE_MOVE_MIN_PX = 5

@@ -25,7 +25,7 @@ export async function authControllerRegister(req, res){
     res.cookie("auth_token", token, {
         maxAge: 24 * 60 * 60 * 1000, // Expires in 24 hours (in milliseconds)
         httpOnly: true,              // Blocks client-side JS access
-        secure: true,                // Requires HTTPS
+        secure: config.NODE_ENVIRONMENT === "production", // Requires HTTPS in production
         sameSite: 'lax',             // CSRF protection balance
         path: '/'                    // Valid for all paths
     });
@@ -67,7 +67,7 @@ export async function authControllerLogin(req, res){
     res.cookie("auth_token", token, {
         maxAge: 24 * 60 * 60 * 1000, // Expires in 24 hours (in milliseconds)
         httpOnly: true,              // Blocks client-side JS access
-        secure: true,                // Requires HTTPS
+        secure: config.NODE_ENVIRONMENT === "production", // Requires HTTPS in production
         sameSite: 'lax',             // CSRF protection balance
         path: '/'                    // Valid for all paths
     });
@@ -83,4 +83,25 @@ export async function authControllerLogin(req, res){
             role : user.role
         }
     })
+}
+
+export async function authControllerMe(req, res){
+    return res.status(200).json({
+        success : true,
+        user : req.user
+    });
+}
+
+export async function authControllerLogout(req, res){
+    res.clearCookie("auth_token", {
+        httpOnly: true,
+        secure: config.NODE_ENVIRONMENT === "production",
+        sameSite: 'lax',
+        path: '/'
+    });
+
+    return res.status(200).json({
+        success : true,
+        message : "Logged out successfully"
+    });
 }

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import ConceptDetailPanel from './ConceptDetailPanel'
 import { generateNodeModules } from "../service/knowledgeGraphService";
+import behaviorTracker from "../service/behaviorTracker";
 
 function formatConceptLines(label) {
   if (!label) return { line1: 'Concept', line2: '' }
@@ -65,6 +66,7 @@ function KnowledgeGraphView({
   const [modulesByNode, setModulesByNode] = useState({});
   const [modulesLoading, setModulesLoading] = useState(false);
   const [modulesError, setModulesError] = useState("");
+  const openedNodesRef = useRef(new Set());
   // Balanced Circular SVG geometry (1000 x 800) - Expansive and fills the screen with zero vertical scrolling
   const viewWidth = 1000
   const viewHeight = 800
@@ -179,6 +181,7 @@ function KnowledgeGraphView({
     setIsRootExpanded(false)
     setExpandedConceptId(null)
     setActiveSubnode(null)
+    openedNodesRef.current = new Set()
   }, [graphData?.tech?.name])
 
   // Currently expanded concept object
@@ -224,6 +227,12 @@ function KnowledgeGraphView({
 
   // Handle clicking a subnode -> Open its interactive learning module modal
   const handleSubnodeClick = async (sub, parent) => {
+    const topic = tech?.name || "Programming";
+    const parentId = sub.parentId || parent?.id || null;
+    behaviorTracker.track("concept_open", { topic, nodeId: sub.id, nodeTitle: sub.label, value: { parentId } });
+    const missingPrereqs = (sub.prerequisites || []).filter((id) => !openedNodesRef.current.has(id));
+    if (missingPrereqs.length > 0) behaviorTracker.track("skip", { topic, nodeId: sub.id, nodeTitle: sub.label, value: { reason: "prerequisite", missing: missingPrereqs } });
+    openedNodesRef.current.add(sub.id);
     setActiveSubnode(sub);
     setActiveParentConcept(parent || expandedConcept);
     setActiveModuleType("concepts");
@@ -294,6 +303,22 @@ function KnowledgeGraphView({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [activeSubnode, expandedConceptId, isRootExpanded])
 
+  // Delegated click handler strictly for [data-track] elements inside the graph
+  const handleGraphDelegatedClick = (e) => {
+    const tracked = e.target?.closest?.('[data-track]')
+    if (!tracked) return
+    const target = tracked.getAttribute('data-track')
+    const action = tracked.getAttribute('data-track-action') || undefined
+    const nodeId = tracked.getAttribute('data-track-node-id') || undefined
+    const nodeTitle = tracked.getAttribute('data-track-node-title') || undefined
+    behaviorTracker.track('click', {
+      topic: tech?.name || 'Programming',
+      nodeId,
+      nodeTitle,
+      value: action ? { target, action } : { target },
+    })
+  }
+
   return (
     <div className={`knowledge-graph-panel large-graph-view relative-container ${isAnyExpanded ? 'is-camera-zoomed' : ''}`}>
       {/* WIDESCREEN SVG GRAPH CANVAS */}
@@ -302,6 +327,7 @@ function KnowledgeGraphView({
           viewBox={`0 0 ${viewWidth} ${viewHeight}`}
           className="knowledge-graph-svg"
           aria-label={`${tech?.name || 'Technology'} Interactive Roadmap`}
+          onClickCapture={handleGraphDelegatedClick}
         >
           <defs>
             <radialGradient id="centerRadialGlow" cx="50%" cy="50%" r="50%">
@@ -386,6 +412,8 @@ function KnowledgeGraphView({
                 cursor: 'pointer'
               }}
               onClick={handleRootNodeClick}
+              data-track="graph_root_toggle"
+              data-track-action={!isRootExpanded ? 'expand' : expandedConceptId ? 'zoom_out' : 'collapse'}
               tabIndex={isAnyExpanded ? -1 : 0}
               role="button"
               aria-label={`${tech?.name || 'Technology'} Core Node. Click to ${isRootExpanded ? 'collapse' : 'expand curriculum'}.`}
@@ -671,6 +699,10 @@ function KnowledgeGraphView({
                         e.stopPropagation()
                         handleConceptClick(pos.id)
                       }}
+                      data-track="graph_concept_toggle"
+                      data-track-action={isThisExpanded ? 'collapse' : 'expand'}
+                      data-track-node-id={pos.id}
+                      data-track-node-title={pos.label}
                       tabIndex={isDimmed ? -1 : 0}
                       role="button"
                       aria-label={`Concept: ${pos.label}. Click to ${isThisExpanded ? 'collapse' : 'focus and inspect subnodes'}.`}

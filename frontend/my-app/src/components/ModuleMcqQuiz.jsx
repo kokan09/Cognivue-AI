@@ -1,10 +1,17 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
+import behaviorTracker from '../service/behaviorTracker'
 
-function ModuleMcqQuiz({ questions }) {
+function ModuleMcqQuiz({ questions, topic, nodeId, nodeTitle }) {
   const [userAnswers, setUserAnswers] = useState({})
   const [submitted, setSubmitted] = useState({})
+  const changesRef = useRef({})
+  const mountedAtRef = useRef(Date.now())
 
   const handleSelectOption = (questionId, optionIndex) => {
+    const prevOption = userAnswers[questionId]
+    if (prevOption !== undefined && prevOption !== optionIndex) {
+      changesRef.current[questionId] = (changesRef.current[questionId] || 0) + 1
+    }
     setUserAnswers(prev => ({
       ...prev,
       [questionId]: optionIndex
@@ -12,10 +19,25 @@ function ModuleMcqQuiz({ questions }) {
   }
 
   const handleSubmitQuestion = (questionId) => {
-    setSubmitted(prev => ({
-      ...prev,
-      [questionId]: true
-    }))
+    const q = questions.find(item => item.id === questionId)
+    const selectedOption = userAnswers[questionId]
+    const nextSubmitted = { ...submitted, [questionId]: true }
+    const answered = questions.filter(item => nextSubmitted[item.id]).length
+    behaviorTracker.track('mcq_answer', {
+      topic,
+      nodeId,
+      nodeTitle,
+      moduleType: 'mcq',
+      value: {
+        questionId,
+        correct: Boolean(q && selectedOption === q.correctIndex),
+        changesBeforeSubmit: changesRef.current[questionId] || 0,
+        timeToAnswerMs: Math.max(0, Date.now() - mountedAtRef.current),
+        answered,
+        total: questions.length
+      }
+    })
+    setSubmitted(nextSubmitted)
   }
 
   if (!questions || questions.length === 0) return null

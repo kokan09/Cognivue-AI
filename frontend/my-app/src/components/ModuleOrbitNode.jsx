@@ -27,6 +27,8 @@ function ModuleOrbitNode({
         '--node-accent-color': color
       }}
       onClick={onClick}
+      data-track="module_tab"
+      data-track-module={moduleType}
       whileHover={{ scale: 1.08 }}
       whileTap={{ scale: 0.94 }}
       transition={{ type: 'spring', stiffness: 400, damping: 25 }}

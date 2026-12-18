@@ -19,3 +19,13 @@ export const sign_in = async (data) => {
         throw new Error(error);
     }
 }
+
+export const me = async () => {
+    const resp = await API.get("/auth/me");
+    return resp.data;
+}
+
+export const logout = async () => {
+    const resp = await API.post("/auth/logout");
+    return resp.data;
+}
