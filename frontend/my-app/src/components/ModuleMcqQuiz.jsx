@@ -1,11 +1,54 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import behaviorTracker from '../service/behaviorTracker'
+import useAuthContext from '../Features/auth/hook/auth.hook'
+import { createAttemptId, submitAssessment } from '../service/masteryService'
 
-function ModuleMcqQuiz({ questions, topic, nodeId, nodeTitle }) {
+function ModuleMcqQuiz({ questions, topic, nodeId, nodeTitle, onMasteryUpdate }) {
+  const { user } = useAuthContext()
   const [userAnswers, setUserAnswers] = useState({})
   const [submitted, setSubmitted] = useState({})
   const changesRef = useRef({})
   const mountedAtRef = useRef(Date.now())
+  const attemptIdRef = useRef(createAttemptId())
+  const firstAnswersRef = useRef({})
+  const sentRef = useRef(false)
+  const metaRef = useRef({ user, topic, nodeId, nodeTitle, onMasteryUpdate })
+
+  useEffect(() => {
+    metaRef.current = { user, topic, nodeId, nodeTitle, onMasteryUpdate }
+  }, [user, topic, nodeId, nodeTitle, onMasteryUpdate])
+
+  const sendAssessmentOnce = () => {
+    const meta = metaRef.current
+    if (sentRef.current) return
+    if (!meta.user || !meta.topic || !meta.nodeId || !meta.nodeTitle) return
+    const answers = Object.entries(firstAnswersRef.current).map(([questionId, selectedIndex]) => ({
+      questionId,
+      selectedIndex,
+    }))
+    if (answers.length === 0) return
+    sentRef.current = true
+    try {
+      submitAssessment({
+        topic: meta.topic,
+        nodeId: meta.nodeId,
+        nodeTitle: meta.nodeTitle,
+        source: 'mcq',
+        attemptId: attemptIdRef.current,
+        answers,
+      })
+        .then((res) => meta.onMasteryUpdate?.(res))
+        .catch(() => {})
+    } catch {
+      // Fail-safe: never block quiz UI
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      sendAssessmentOnce()
+    }
+  }, [])
 
   const handleSelectOption = (questionId, optionIndex) => {
     const prevOption = userAnswers[questionId]
@@ -37,7 +80,13 @@ function ModuleMcqQuiz({ questions, topic, nodeId, nodeTitle }) {
         total: questions.length
       }
     })
+    if (firstAnswersRef.current[questionId] === undefined && selectedOption !== undefined) {
+      firstAnswersRef.current[questionId] = selectedOption
+    }
     setSubmitted(nextSubmitted)
+    if (questions.length > 0 && answered === questions.length) {
+      sendAssessmentOnce()
+    }
   }
 
   if (!questions || questions.length === 0) return null

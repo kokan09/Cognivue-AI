@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import DashboardHeader from '../components/DashboardHeader'
 import Footer from '../components/Footer'
+import MasteryOverview from '../components/MasteryOverview'
 import { getSaved, getSummary } from '../service/behaviorService'
 import '../styles/main.css'
 import '../styles/components.css'
@@ -419,6 +420,8 @@ function InsightsPage({ theme, setTheme }) {
               </section>
             </>
           )}
+
+          {!isUnauthorized && <MasteryOverview />}
         </div>
 
         <Footer />

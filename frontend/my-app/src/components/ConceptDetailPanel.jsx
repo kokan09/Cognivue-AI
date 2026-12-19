@@ -9,6 +9,10 @@ import useScrollDepth from '../hooks/useScrollDepth';
 import behaviorTracker from '../service/behaviorTracker';
 import SaveButton from './SaveButton';
 import TrackedYouTubePlayer from './TrackedYouTubePlayer';
+import MasteryChip from './MasteryChip';
+import useAuthContext from '../Features/auth/hook/auth.hook';
+import useMastery from '../hooks/useMastery';
+import { createAttemptId, submitAssessment } from '../service/masteryService';
 
 /**
  * ConceptDetailPanel (Widescreen Optimized)
@@ -24,8 +28,13 @@ function ConceptDetailPanel({
   onSelectModuleType,
   onClose,
   modulesLoading = false,
-  modulesError = ''
+  modulesError = '',
+  masteryRecord,
+  onMasteryUpdate
 }) {
+  const { user } = useAuthContext()
+  const localMastery = useMastery(onMasteryUpdate ? null : techName)
+  const updateFromResult = onMasteryUpdate || localMastery.updateFromResult
   const [copiedKey, setCopiedKey] = useState(null)
   const [completedSteps, setCompletedSteps] = useState({})
   const [selectedVideoId, setSelectedVideoId] = useState(null)
@@ -35,6 +44,12 @@ function ConceptDetailPanel({
   const targetNode = subConcept || concept
   const targetNodeId = targetNode?.id
   const targetNodeTitle = targetNode?.label || targetNode?.title
+  const activeMasteryRecord =
+    masteryRecord !== undefined
+      ? masteryRecord
+      : targetNodeId
+        ? localMastery.byNodeId?.[targetNodeId] || null
+        : null
   const { start: startModuleTimer, stop: stopModuleTimer } = useDwellTimer()
   const { start: startConceptTimer, stop: stopConceptTimer } = useDwellTimer()
   const prevModuleRef = useRef(null)
@@ -42,10 +57,57 @@ function ConceptDetailPanel({
   const modulePointerMsRef = useRef(0)
   const videoPointerStartRef = useRef(null)
   const videoPointerMsRef = useRef(0)
+  const completedStepsRef = useRef(completedSteps)
+  const projectTotalRef = useRef(0)
+  const lastPracticeRatioRef = useRef(null)
+  const userRef = useRef(user)
+  const updateFromResultRef = useRef(updateFromResult)
   const nodeMetaRef = useRef({ topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle })
   useEffect(() => {
     nodeMetaRef.current = { topic: techName, nodeId: targetNodeId, nodeTitle: targetNodeTitle }
   }, [techName, targetNodeId, targetNodeTitle])
+  useEffect(() => {
+    completedStepsRef.current = completedSteps
+  }, [completedSteps])
+  useEffect(() => {
+    userRef.current = user
+    updateFromResultRef.current = updateFromResult
+  }, [user, updateFromResult])
+  useEffect(() => {
+    lastPracticeRatioRef.current = null
+    projectTotalRef.current = 0
+  }, [targetNodeId])
+
+  const sendPracticeIfChanged = () => {
+    const meta = nodeMetaRef.current
+    if (!userRef.current || !meta.topic || !meta.nodeId || !meta.nodeTitle) return
+    const total = projectTotalRef.current
+    if (!total || total <= 0) return
+    const checkedSteps = Object.keys(completedStepsRef.current)
+      .filter((key) => completedStepsRef.current[key])
+      .map(Number)
+      .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < total)
+    const done = checkedSteps.length
+    const ratio = done / total
+    if (ratio === 0 && lastPracticeRatioRef.current === null) return
+    if (lastPracticeRatioRef.current !== null && Math.abs(ratio - lastPracticeRatioRef.current) < 1e-9) return
+    lastPracticeRatioRef.current = ratio
+    try {
+      submitAssessment({
+        topic: meta.topic,
+        nodeId: meta.nodeId,
+        nodeTitle: meta.nodeTitle,
+        source: 'practice',
+        attemptId: createAttemptId(),
+        answers: { checkedSteps, done, total },
+        meta: { done, total },
+      })
+        .then((res) => updateFromResultRef.current?.(res))
+        .catch(() => {})
+    } catch {
+      // Fail-safe: never block panel close or tab switch
+    }
+  }
   useScrollDepth(moduleContentRef, { topic: techName, nodeId: targetNodeId, moduleType: activeModuleType })
   const videoQuery = activeModuleType === 'video' && targetNode
     ? `${techName} ${targetNode.label || targetNode.title} tutorial`
@@ -59,6 +121,7 @@ function ConceptDetailPanel({
     const meta = nodeMetaRef.current
     startConceptTimer()
     return () => {
+      sendPracticeIfChanged()
       const durationMs = stopConceptTimer()
       behaviorTracker.track('concept_close', { topic: meta.topic, nodeId: meta.nodeId, nodeTitle: meta.nodeTitle, durationMs })
     }
@@ -95,6 +158,9 @@ function ConceptDetailPanel({
       const viewValue = { pointerInsideMs: Math.round(pointerInsideMs) }
       if (current.moduleType === 'video') {
         viewValue.videoPointerInsideMs = Math.round(videoPointerInsideMs)
+      }
+      if (current.moduleType === 'project') {
+        sendPracticeIfChanged()
       }
       behaviorTracker.track('module_view', { topic: current.topic, nodeId: current.nodeId, nodeTitle: current.nodeTitle, moduleType: current.moduleType, durationMs, value: viewValue })
       if (durationMs < 5000) {
@@ -136,6 +202,9 @@ function ConceptDetailPanel({
   }
 
   const content = activeModule.content || {}
+  if (activeModule.type === 'project' && Array.isArray(content.requirements)) {
+    projectTotalRef.current = content.requirements.length
+  }
   const selectedVideo =
     videos.find((video) => video.videoId === selectedVideoId) ||
     videos.find((video) => video.videoId === content.videoId) ||
@@ -248,6 +317,7 @@ function ConceptDetailPanel({
         </div>
 
         <div className="concept-header-right">
+          {user && <MasteryChip record={activeMasteryRecord} />}
           <SaveButton topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
           <button
             ref={closeBtnRef}
@@ -516,14 +586,14 @@ function ConceptDetailPanel({
                   {/* TYPE 4: MCQs ASSESSMENT */}
                   {activeModule.type === 'mcq' && (
                     <div className="module-content-block mcq-view">
-                      <ModuleMcqQuiz questions={content.questions || []} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
+                      <ModuleMcqQuiz questions={content.questions || []} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} onMasteryUpdate={updateFromResult} />
                     </div>
                   )}
 
                   {/* TYPE 5: SYNTAX & DEBUGGING CHALLENGE */}
                   {activeModule.type === 'test' && (
                     <div className="module-content-block test-view">
-                      <ModuleSyntaxTest testData={content} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
+                      <ModuleSyntaxTest testData={content} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} onMasteryUpdate={updateFromResult} />
                     </div>
                   )}
 

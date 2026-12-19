@@ -3,6 +3,10 @@ import { motion, AnimatePresence } from 'framer-motion'
 import ConceptDetailPanel from './ConceptDetailPanel'
 import { generateNodeModules } from "../service/knowledgeGraphService";
 import behaviorTracker from "../service/behaviorTracker";
+import useAuthContext from "../Features/auth/hook/auth.hook";
+import useMastery from "../hooks/useMastery";
+import { getMasteryClassName } from "../utils/masteryUi";
+import { MasteryLegend } from "./MasteryChip";
 
 function formatConceptLines(label) {
   if (!label) return { line1: 'Concept', line2: '' }
@@ -51,6 +55,8 @@ function KnowledgeGraphView({
   onSelectModule
 }) {
   const { tech, nodes = [], conceptNodes = [], edges = [] } = graphData || {}
+  const { user } = useAuthContext()
+  const { byNodeId: masteryByNodeId, updateFromResult: updateMasteryFromResult } = useMastery(tech?.name)
 
   // 1. Root Core expansion state:
   // Level 0 (false): Only the central MERN Stack / Tech node is displayed with invitation badge
@@ -594,6 +600,7 @@ function KnowledgeGraphView({
                           {/* Satellite subnodes */}
                           {pos.subnodes.map((sub, sIdx) => {
                             const subColor = sub.color || '#F2B880'
+                            const masteryClass = user ? getMasteryClassName(masteryByNodeId[sub.id]) : ''
 
                             return (
                               <motion.g
@@ -608,7 +615,7 @@ function KnowledgeGraphView({
                                   delay: sIdx * 0.035
                                 }}
                                 style={{ cursor: 'pointer' }}
-                                className="subnode-svg-group is-subnode-expanded"
+                                className={`subnode-svg-group is-subnode-expanded${masteryClass ? ` ${masteryClass}` : ''}`}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   handleSubnodeClick(sub, pos)
@@ -806,6 +813,7 @@ function KnowledgeGraphView({
       </div>
 
       {/* DETAIL PANEL MODAL: OPENS WHEN ANY SUBNODE IS CLICKED */}
+      {user && <MasteryLegend />}
       <AnimatePresence>
         {activeSubnode && (
           <div className="graph-expansion-modal-host">
@@ -836,6 +844,8 @@ function KnowledgeGraphView({
                 onClose={handleCloseDetail}
                 modulesLoading={modulesLoading}
                 modulesError={modulesError}
+                masteryRecord={masteryByNodeId[activeSubnode.id] || null}
+                onMasteryUpdate={updateMasteryFromResult}
               />
             </motion.div>
           </div>

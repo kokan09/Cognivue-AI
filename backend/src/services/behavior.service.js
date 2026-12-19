@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import BehaviorEvent, { MODULE_TYPES } from "../models/BehaviorEvent.model.js";
 import LearningProgress from "../models/LearningProgress.model.js";
 import SavedItem from "../models/SavedItem.model.js";
+import { computeBehaviourEvent } from "./mastery/behaviour.service.js";
+import { applyEvent } from "./mastery/mastery.service.js";
 
 export const MAX_DURATION_MS = 30 * 60 * 1000; // 30 minutes
 const CONCEPTS_COMPLETE_MS = 20 * 1000; // 20 seconds active time
@@ -312,6 +314,43 @@ export async function recordEventsBatch(userId, rawEvents) {
 
     if (revisitDocs.length > 0) {
         await BehaviorEvent.insertMany(revisitDocs, { ordered: false });
+    }
+
+    // Fail-safe KMM behaviour trigger: only on concept_close or session_end for a node
+    const behTargets = new Map();
+    for (const ev of sanitizedDocs) {
+        if (ev.type !== "concept_close" && ev.type !== "session_end") continue;
+        if (!ev.topic || !ev.nodeId) continue;
+        const topicKey = ev.topic.trim().toLowerCase();
+        const nodeId = ev.nodeId.trim();
+        const key = `${topicKey}::${nodeId}`;
+        if (!behTargets.has(key)) {
+            behTargets.set(key, { topicKey, nodeId });
+        }
+    }
+
+    for (const [conceptId, target] of behTargets.entries()) {
+        try {
+            const behResult = await computeBehaviourEvent(
+                ownerId,
+                target.topicKey,
+                target.nodeId
+            );
+            if (behResult?.sufficient && behResult?.shouldApply) {
+                const note = behResult.latestSessionId
+                    ? `session:${behResult.latestSessionId}`
+                    : "behaviour update";
+                await applyEvent(ownerId, conceptId, {
+                    type: "beh",
+                    s: behResult.B,
+                    latestEventAt: behResult.latestEventAt,
+                    insufficientData: false,
+                    note,
+                });
+            }
+        } catch (masteryError) {
+            console.error("KMM behaviour trigger error:", masteryError);
+        }
     }
 
     return { accepted: inserted.length };

@@ -1,7 +1,10 @@
 import React, { useRef, useState } from 'react'
 import behaviorTracker from '../service/behaviorTracker'
+import useAuthContext from '../Features/auth/hook/auth.hook'
+import { createAttemptId, submitAssessment } from '../service/masteryService'
 
-function ModuleSyntaxTest({ testData, topic, nodeId, nodeTitle }) {
+function ModuleSyntaxTest({ testData, topic, nodeId, nodeTitle, onMasteryUpdate }) {
+  const { user } = useAuthContext()
   const [selectedOption, setSelectedOption] = useState(null)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [showSolution, setShowSolution] = useState(false)
@@ -10,7 +13,12 @@ function ModuleSyntaxTest({ testData, topic, nodeId, nodeTitle }) {
   const attemptCountRef = useRef(0)
   const firstAttemptTimeRef = useRef(null)
   const hintsShownBeforeRef = useRef(false)
+  const hintsCountRef = useRef(0)
   const solutionShownBeforeRef = useRef(false)
+  const firstSentRef = useRef(false)
+  const correctSentRef = useRef(false)
+  const firstAttemptIdRef = useRef(createAttemptId())
+  const retryAttemptIdRef = useRef(createAttemptId())
 
   if (!testData) return null
 
@@ -46,12 +54,53 @@ function ModuleSyntaxTest({ testData, topic, nodeId, nodeTitle }) {
     })
     setSelectedOption(idx)
     setIsSubmitted(true)
+
+    if (!user || !topic || !nodeId || !nodeTitle) return
+    const isCorrectSelection = idx === correctOptionIndex
+    const shouldSendFirst = !firstSentRef.current
+    const shouldSendCorrection = firstSentRef.current && !correctSentRef.current && isCorrectSelection
+
+    if (!shouldSendFirst && !shouldSendCorrection) return
+
+    const attemptId = shouldSendFirst ? firstAttemptIdRef.current : retryAttemptIdRef.current
+    if (shouldSendFirst) firstSentRef.current = true
+    if (isCorrectSelection) correctSentRef.current = true
+
+    const meta = {
+      hintsUsed: hintsCountRef.current,
+      solutionRevealed: solutionShownBeforeRef.current,
+      attempts: attemptCountRef.current,
+    }
+    try {
+      submitAssessment({
+        topic,
+        nodeId,
+        nodeTitle,
+        source: 'test',
+        attemptId,
+        answers: {
+          questionId: testData.id || 'test',
+          selectedIndex: idx,
+          hintsUsed: meta.hintsUsed,
+          solutionRevealed: meta.solutionRevealed,
+          attempts: meta.attempts,
+        },
+        meta,
+      })
+        .then((res) => onMasteryUpdate?.(res))
+        .catch(() => {})
+    } catch {
+      // Fail-safe: never block syntax test UI
+    }
   }
 
   const handleToggleHints = () => {
     const nextShowHints = !showHints
     const beforeAttempt = attemptCountRef.current === 0
-    if (nextShowHints) hintsShownBeforeRef.current = true
+    if (nextShowHints) {
+      hintsShownBeforeRef.current = true
+      hintsCountRef.current += 1
+    }
     behaviorTracker.track('hint_toggle', { topic, nodeId, nodeTitle, moduleType: 'test', value: { beforeAttempt } })
     setShowHints(nextShowHints)
   }

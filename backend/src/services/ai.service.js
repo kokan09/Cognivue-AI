@@ -219,6 +219,11 @@ export async function generateNodes(topic) {
 
   // return graph;
 }
+const mcqDifficultySchema = z
+  .enum(["easy", "medium", "hard"])
+  .optional()
+  .default("medium");
+
 export async function generateNodeModules(topic, nodeTitle) {
   const resp = await ollamaModuleModel.invoke([
     new SystemMessage(`Generate concise, accurate learning materials. Return one JSON object with a "modules" array containing exactly these six module types: concepts, video, mcq, test, project. Every module has type, title, description, content.
@@ -226,7 +231,7 @@ export async function generateNodeModules(topic, nodeTitle) {
 Content fields:
 - concepts: overview, keyPoints (3 strings), codeSnippet
 - video: videoTitle, videoUrl (empty string), duration, keyTakeaways (3 strings)
-- mcq: questions (2 objects with id, question, options (4 strings), correctIndex (zero-based number), explanation)
+- mcq: questions (2 objects with id, question, options (4 strings), correctIndex (zero-based number), explanation, difficulty ("easy", "medium", or "hard"))
 - test: challengeType, instruction, buggyCode, correctSolution, hints (2 strings), quizPrompt, quizOptions (4 strings), correctOptionIndex (zero-based number), quizExplanation
 - project: taskGoal, requirements (3 strings)
 
@@ -271,7 +276,25 @@ Keep prose short. Ensure all JSON strings are correctly escaped. Do not include 
     throw new Error("Ollama returned an invalid set of modules");
   }
 
-  return result.modules;
+  return result.modules.map((mod) => {
+    if (mod?.type !== "mcq" || !Array.isArray(mod?.content?.questions)) {
+      return mod;
+    }
+    return {
+      ...mod,
+      content: {
+        ...mod.content,
+        questions: mod.content.questions.map((question) => {
+          if (!question || typeof question !== "object") return question;
+          const parsedDifficulty = mcqDifficultySchema.safeParse(question.difficulty);
+          return {
+            ...question,
+            difficulty: parsedDifficulty.success ? parsedDifficulty.data : "medium",
+          };
+        }),
+      },
+    };
+  });
 }
 // Example
 // const graph = await generateNodes("JavaScript");
