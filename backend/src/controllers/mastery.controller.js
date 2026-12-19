@@ -1,4 +1,4 @@
-import { submitAssessment } from "../services/mastery/assessment.service.js";
+import { getLatestAttempts, submitAssessment } from "../services/mastery/assessment.service.js";
 import {
     getConceptDetail,
     getFrontier,
@@ -37,6 +37,21 @@ export async function postAssessmentController(req, res) {
         });
     } catch (error) {
         return handleControllerError(res, error, "Failed to submit assessment");
+    }
+}
+
+export async function getLatestAttemptsController(req, res) {
+    try {
+        const attempts = await getLatestAttempts(req.user._id, {
+            topic: req.query.topic,
+            nodeId: req.query.nodeId,
+        });
+        return res.status(200).json({
+            success: true,
+            attempts,
+        });
+    } catch (error) {
+        return handleControllerError(res, error, "Failed to fetch saved attempts");
     }
 }
 

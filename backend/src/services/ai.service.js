@@ -17,10 +17,10 @@ const ollamaModel = new ChatOllama({
 const ollamaModuleModel = new ChatOllama({
   model: ollamaModelName,
   temperature: 0,
-  maxRetries: 0,
+  maxRetries: 1,
   keepAlive: "10m",
   format: "json",
-  numPredict: 1800,
+  numPredict: 4096,
 });
 
 const graphSchema = z.object({
@@ -126,42 +126,45 @@ export async function generateNodes(topic) {
         new SystemMessage(`
           You are an expert curriculum designer and knowledge graph generator.
 
-          Your task is to generate a COMPLETE learning roadmap for the given topic.
+          Your task is to generate a COMPLETE 3-tier learning roadmap for the given topic.
 
           OUTPUT REQUIREMENTS:
 
-          1. Generate 8-12 meaningful learning nodes.
-          2. Never return an empty nodes array.
-          3. Create exactly ONE root node representing the main topic.
+          1. Create exactly ONE root node representing the main topic (level 0, parentId null).
+          2. Create 4 to 6 CORE CONCEPT nodes directly under the root node (level 1, parentId = root.id).
+          3. Under EVERY SINGLE level 1 core concept node, create 2 to 4 SUB-CONCEPT nodes (level 2, parentId = that level 1 node's id).
+          4. Do NOT leave any level 1 core concept node without children (sub-concepts).
+          5. Total nodes should be roughly 13 to 24 nodes. Never return an empty nodes array.
 
           ROOT NODE:
+          - id: short unique slug (e.g. "root")
           - title must match the requested topic.
           - level must be 0.
           - parentId must be null.
           - prerequisites must be an empty array.
 
-          CHILD NODES:
-          - Every node must have a unique ID.
-          - Every node must have a meaningful title.
-          - Every node must have a concise description.
-          - Every node must have a level greater than 0.
-          - Every node must reference a valid parentId.
+          LEVEL 1 CORE CONCEPT NODES:
+          - Unique id, meaningful title, concise 1-2 sentence description.
+          - level must be 1.
+          - parentId must equal the EXACT id of the root node.
+
+          LEVEL 2 SUB-CONCEPT NODES:
+          - Unique id, specific focused title, concise 1-2 sentence description.
+          - level must be 2.
+          - parentId must equal the EXACT id of its parent level 1 node.
+          - Every level 1 node MUST have at least 2 level 2 children.
 
           LEARNING STRUCTURE:
-          - Start with beginner concepts.
-          - Progress towards intermediate concepts.
-          - Finish with advanced concepts.
-          - Identify meaningful prerequisites.
-          - Every edge must reference existing node IDs.
-          - Avoid circular dependencies.
-          - Do not generate unrelated topics.
+          - Start with beginner concepts, progress through intermediate, finish with advanced.
+          - Identify meaningful prerequisites referencing existing node IDs.
+          - Avoid circular dependencies and unrelated topics.
 
           DESCRIPTION RULES:
           - Keep descriptions between 1-3 sentences.
           - Explain what the learner will understand.
           - Avoid unnecessary quotation marks.
 
-          Generate a complete and logically connected learning graph.
+          Generate a complete, logically connected 3-tier learning graph.
         `),
 
         new HumanMessage(`
@@ -224,18 +227,168 @@ const mcqDifficultySchema = z
   .optional()
   .default("medium");
 
+function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
+  const byType = new Map();
+  for (const mod of rawModules) {
+    if (!mod || typeof mod !== "object" || !mod.type) continue;
+    const typeKey = String(mod.type).trim().toLowerCase();
+    byType.set(typeKey, mod);
+  }
+
+  const expectedTypes = ["concepts", "video", "mcq", "test", "project"];
+  return expectedTypes.map((type) => {
+    const mod = byType.get(type) || { type, title: `${nodeTitle} ${type}`, description: "", content: {} };
+    const content = mod.content && typeof mod.content === "object" ? { ...mod.content } : {};
+
+    if (type === "concepts") {
+      const overview =
+        (typeof content.overview === "string" && content.overview.trim()) ||
+        (typeof content.explanation === "string" && content.explanation.trim()) ||
+        (typeof content.summary === "string" && content.summary.trim()) ||
+        (typeof mod.description === "string" && mod.description.trim()) ||
+        "";
+      const keyPoints = Array.isArray(content.keyPoints)
+        ? content.keyPoints.filter((p) => typeof p === "string" && p.trim())
+        : Array.isArray(content.bulletPoints)
+          ? content.bulletPoints.filter((p) => typeof p === "string" && p.trim())
+          : [];
+      const detailedSections = Array.isArray(content.detailedSections)
+        ? content.detailedSections.filter(
+            (s) => s && typeof s.heading === "string" && typeof s.body === "string"
+          )
+        : [];
+      const commonPitfalls = Array.isArray(content.commonPitfalls)
+        ? content.commonPitfalls.filter((p) => typeof p === "string" && p.trim())
+        : [];
+      const codeSnippet =
+        (typeof content.codeSnippet === "string" && content.codeSnippet) ||
+        (typeof content.code === "string" && content.code) ||
+        (typeof content.example === "string" && content.example) ||
+        "";
+
+      return {
+        ...mod,
+        type: "concepts",
+        title: mod.title || `${nodeTitle} — Deep Dive Theory`,
+        content: {
+          ...content,
+          overview,
+          keyPoints,
+          detailedSections,
+          commonPitfalls,
+          codeSnippet,
+        },
+      };
+    }
+
+    if (type === "mcq") {
+      const rawQuestions = Array.isArray(content.questions) ? content.questions : [];
+      const usedIds = new Set();
+      const questions = rawQuestions
+        .filter((q) => q && typeof q === "object" && typeof q.question === "string")
+        .map((question, idx) => {
+          let qid =
+            question.id !== undefined && question.id !== null && String(question.id).trim()
+              ? String(question.id).trim()
+              : `q${idx + 1}`;
+          if (usedIds.has(qid)) qid = `q${idx + 1}`;
+          usedIds.add(qid);
+          const parsedDifficulty = mcqDifficultySchema.safeParse(question.difficulty);
+          return {
+            ...question,
+            id: qid,
+            options: Array.isArray(question.options) ? question.options.slice(0, 4) : [],
+            correctIndex: Number.isInteger(Number(question.correctIndex))
+              ? Number(question.correctIndex)
+              : 0,
+            explanation: typeof question.explanation === "string" ? question.explanation : "",
+            difficulty: parsedDifficulty.success ? parsedDifficulty.data : "medium",
+          };
+        });
+      return {
+        ...mod,
+        type: "mcq",
+        title: mod.title || `${nodeTitle} — Knowledge Check`,
+        content: { ...content, questions },
+      };
+    }
+
+    if (type === "test") {
+      return {
+        ...mod,
+        type: "test",
+        title: mod.title || `${nodeTitle} — Syntax & Debugging Challenge`,
+        content: {
+          ...content,
+          challengeType: content.challengeType || "Syntax & Debugging Challenge",
+          instruction:
+            content.instruction ||
+            content.prompt ||
+            `Inspect and fix the ${nodeTitle} code snippet below, then answer the verification question.`,
+          buggyCode:
+            (typeof content.buggyCode === "string" && content.buggyCode) ||
+            (typeof content.starterCode === "string" && content.starterCode) ||
+            "",
+          correctSolution:
+            (typeof content.correctSolution === "string" && content.correctSolution) ||
+            (typeof content.solution === "string" && content.solution) ||
+            "",
+          hints: Array.isArray(content.hints) ? content.hints : [],
+          quizPrompt: content.quizPrompt || "",
+          quizOptions: Array.isArray(content.quizOptions) ? content.quizOptions.slice(0, 4) : [],
+          correctOptionIndex: Number.isInteger(Number(content.correctOptionIndex))
+            ? Number(content.correctOptionIndex)
+            : 0,
+          quizExplanation: content.quizExplanation || "",
+        },
+      };
+    }
+
+    if (type === "project") {
+      const requirements = Array.isArray(content.requirements)
+        ? content.requirements.filter((r) => typeof r === "string" && r.trim())
+        : Array.isArray(content.steps)
+          ? content.steps.filter((r) => typeof r === "string" && r.trim())
+          : Array.isArray(content.milestones)
+            ? content.milestones.filter((r) => typeof r === "string" && r.trim())
+            : [];
+      return {
+        ...mod,
+        type: "project",
+        title: mod.title || `${nodeTitle} — Practical Mini-Project`,
+        content: {
+          ...content,
+          taskGoal:
+            (typeof content.taskGoal === "string" && content.taskGoal.trim()) ||
+            (typeof content.goal === "string" && content.goal.trim()) ||
+            (typeof content.objective === "string" && content.objective.trim()) ||
+            `Build a small ${topic} project demonstrating ${nodeTitle}.`,
+          requirements,
+        },
+      };
+    }
+
+    return { ...mod, type, content };
+  });
+}
+
 export async function generateNodeModules(topic, nodeTitle) {
   const resp = await ollamaModuleModel.invoke([
-    new SystemMessage(`Generate concise, accurate learning materials. Return one JSON object with a "modules" array containing exactly these six module types: concepts, video, mcq, test, project. Every module has type, title, description, content.
+    new SystemMessage(`Generate thorough, accurate learning materials. Return ONE JSON object with a "modules" array containing EXACTLY these 5 module types: concepts, video, mcq, test, project. Every module has type, title, description, content.
 
-Content fields:
-- concepts: overview, keyPoints (3 strings), codeSnippet
+Content fields (do NOT rename keys):
+- concepts:
+  - overview (3-4 comprehensive paragraphs explaining what it is, how it works internally, why it matters, and real-world use cases so a learner understands completely)
+  - detailedSections (array of 3 objects with heading, body — each body 2-3 detailed sentences covering core mechanics, practical patterns, and edge cases)
+  - keyPoints (6 clear, specific takeaway strings)
+  - commonPitfalls (3 common mistakes and how to avoid them)
+  - codeSnippet (a complete, well-commented runnable code example demonstrating the concept)
 - video: videoTitle, videoUrl (empty string), duration, keyTakeaways (3 strings)
-- mcq: questions (2 objects with id, question, options (4 strings), correctIndex (zero-based number), explanation, difficulty ("easy", "medium", or "hard"))
-- test: challengeType, instruction, buggyCode, correctSolution, hints (2 strings), quizPrompt, quizOptions (4 strings), correctOptionIndex (zero-based number), quizExplanation
-- project: taskGoal, requirements (3 strings)
+- mcq: questions (EXACTLY 5 objects with unique id "q1".."q5", question, options (4 strings), correctIndex (zero-based number 0-3), explanation, difficulty ("easy", "medium", or "hard"))
+- test: challengeType, instruction, buggyCode (short realistic snippet with 1-2 clear bugs), correctSolution (the exact fixed code snippet), hints (3 helpful strings), quizPrompt, quizOptions (4 strings), correctOptionIndex (zero-based number 0-3), quizExplanation
+- project: taskGoal (detailed practical goal), requirements (4 concrete actionable milestone strings to implement and push to GitHub)
 
-Keep prose short. Ensure all JSON strings are correctly escaped. Do not include markdown or text outside the JSON. Never invent a video URL.`),
+Ensure all JSON strings are correctly escaped. Do not include markdown fences or text outside the JSON. Never invent a video URL.`),
     new HumanMessage(`Topic: ${topic}\nNode: ${nodeTitle}`),
   ]);
 
@@ -268,33 +421,14 @@ Keep prose short. Ensure all JSON strings are correctly escaped. Do not include 
 
   if (
     !Array.isArray(result.modules) ||
-    result.modules.length !== expectedTypes.length ||
     !expectedTypes.every((type) =>
-      result.modules.some((module) => module.type === type)
+      result.modules.some((module) => String(module?.type || "").toLowerCase() === type)
     )
   ) {
     throw new Error("Ollama returned an invalid set of modules");
   }
 
-  return result.modules.map((mod) => {
-    if (mod?.type !== "mcq" || !Array.isArray(mod?.content?.questions)) {
-      return mod;
-    }
-    return {
-      ...mod,
-      content: {
-        ...mod.content,
-        questions: mod.content.questions.map((question) => {
-          if (!question || typeof question !== "object") return question;
-          const parsedDifficulty = mcqDifficultySchema.safeParse(question.difficulty);
-          return {
-            ...question,
-            difficulty: parsedDifficulty.success ? parsedDifficulty.data : "medium",
-          };
-        }),
-      },
-    };
-  });
+  return normalizeGeneratedModules(result.modules, topic, nodeTitle);
 }
 // Example
 // const graph = await generateNodes("JavaScript");

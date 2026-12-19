@@ -220,6 +220,12 @@ function KnowledgeGraphView({
 
   // Handle clicking a main concept node
   const handleConceptClick = (conceptId) => {
+    const target = conceptPositions.find((c) => c.id === conceptId)
+    if (target && (!target.subnodes || target.subnodes.length === 0)) {
+      // Fallback: if a node somehow has no subnodes, open its learning modules directly
+      handleSubnodeClick(target, target)
+      return
+    }
     if (expandedConceptId === conceptId) {
       // Return to Level 1
       setExpandedConceptId(null)
@@ -256,7 +262,8 @@ function KnowledgeGraphView({
     try {
       const modules = await generateNodeModules(
         tech?.name || "Programming",
-        sub.label
+        sub.label,
+        sub.id
       );
 
       setModulesByNode((current) => ({
@@ -800,7 +807,7 @@ function KnowledgeGraphView({
                           className="concept-svg-subhint-text"
                           textAnchor="middle"
                         >
-                          6 Subtypes • Click to reset
+                          {pos.subnodes.length} Subtopic{pos.subnodes.length === 1 ? '' : 's'} • Click to reset
                         </text>
                       )}
                     </g>

@@ -509,3 +509,256 @@
   color: var(--text-secondary);
   margin: 0;
 }
+
+/* Extended module UI: comprehensive theory, persistent quiz, syntax editor, project GitHub submit */
+.concept-overview-paragraph {
+  margin-bottom: 10px;
+  line-height: 1.65;
+}
+
+.concept-overview-paragraph:last-child {
+  margin-bottom: 0;
+}
+
+.concept-detailed-sections {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.concept-detail-section-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.concept-detail-section-card h5 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.concept-detail-section-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.concept-pitfalls-box {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--mastery-warn) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--mastery-warn) 35%, var(--border));
+}
+
+.concept-pitfalls-box h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.pitfall-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mastery-warn) 20%, transparent);
+  color: var(--mastery-warn);
+  font-weight: 700;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.mcq-quiz-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.module-submitted-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mastery-mastered) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mastery-mastered) 55%, var(--border));
+  color: var(--mastery-mastered);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mcq-summary-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid color-mix(in srgb, var(--mastery-developing) 40%, var(--border));
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.mcq-summary-sub {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mcq-diff-tag {
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  vertical-align: middle;
+}
+
+.mcq-diff-easy {
+  border-color: color-mix(in srgb, var(--mastery-mastered) 50%, var(--border));
+}
+
+.mcq-diff-medium {
+  border-color: color-mix(in srgb, var(--mastery-emerging) 50%, var(--border));
+}
+
+.mcq-diff-hard {
+  border-color: color-mix(in srgb, var(--mastery-warn) 55%, var(--border));
+}
+
+.mcq-submit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.mcq-progress-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-right: auto;
+}
+
+.module-inline-error {
+  font-size: 12px;
+  color: var(--mastery-warn);
+  font-weight: 500;
+}
+
+/* Syntax test editable code box */
+.syntax-editor-section {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.syntax-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.syntax-editor-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.02em;
+}
+
+.syntax-code-input {
+  width: 100%;
+  min-height: 140px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-primary);
+  font-family: 'DM Mono', monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
+.syntax-code-input:focus {
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.syntax-code-input[readonly] {
+  opacity: 0.88;
+  cursor: default;
+}
+
+/* Project GitHub submission */
+.project-brief-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.project-submit-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.project-submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.project-repo-input {
+  flex: 1 1 260px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.project-repo-input:focus {
+  border-color: var(--accent-strong);
+}
+
+.project-submitted-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--mastery-mastered) 10%, var(--surface-alt));
+  border: 1px solid color-mix(in srgb, var(--mastery-mastered) 45%, var(--border));
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.project-repo-link {
+  color: var(--text-link);
+  font-family: 'DM Mono', monospace;
+  font-size: 12px;
+  word-break: break-all;
+}

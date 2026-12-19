@@ -6,7 +6,7 @@ import {
     getTopicRollup,
     listConcepts,
 } from "./mastery.service.js";
-import { submitAssessment } from "./assessment.service.js";
+import { checkSubmittedCode, getLatestAttempts, submitAssessment } from "./assessment.service.js";
 import { MCQ_REFERENCE_SIZE, RETAKE_DECAY } from "./mastery.config.js";
 
 function makeLean(value) {
@@ -306,4 +306,93 @@ test("getTopicRollup averages only nodes with evidence and getFrontier treats mi
     assert.deepEqual(ids.sort(), ["closures", "core"]);
     // Returned unassessed items still keep m: null
     assert.equal(frontierRes.frontier.find((c) => c.nodeId === "core").m, null);
+});
+
+test("checkSubmittedCode validates syntax fixes and rejects empty code", () => {
+    const exact = checkSubmittedCode(
+        "const x = 1;\n// comment\nreturn x;",
+        "const x = 1;\nreturn x;"
+    );
+    assert.equal(exact.passed, true);
+    assert.equal(exact.matchPct, 100);
+
+    const empty = checkSubmittedCode("   ", "const x = 1;");
+    assert.equal(empty.passed, false);
+    assert.equal(empty.matchPct, 0);
+
+    const wrong = checkSubmittedCode("let y = 999;", "const result = items.map(i => i * 2);");
+    assert.equal(wrong.passed, false);
+    assert.ok(wrong.matchPct < 90);
+});
+
+test("submitAssessment stores code check, validates GitHub repo URL, and getLatestAttempts restores state", async () => {
+    const store = createFakeStore();
+    const cacheWithSolution = structuredClone(sampleCacheDoc);
+    cacheWithSolution.modules[1].content.buggyCode = "const x = 1 +;";
+    cacheWithSolution.modules[1].content.correctSolution = "const x = 1 + 2;";
+    const deps = {
+        ConceptMastery: store.ConceptMastery,
+        AssessmentAttempt: {
+            ...store.AssessmentAttempt,
+            find: (q) => ({
+                sort: () => makeLean(
+                    store.attempts.filter(
+                        (a) =>
+                            String(a.userId) === String(q.userId) &&
+                            a.conceptId === q.conceptId
+                    ).reverse()
+                ),
+            }),
+        },
+        ModuleCache: { findOne: () => makeLean(cacheWithSolution) },
+    };
+
+    const testRes = await submitAssessment("u1", {
+        topic: "JavaScript",
+        nodeId: "closures",
+        nodeTitle: "Closures",
+        source: "test",
+        attemptId: "t-code-1",
+        answers: {
+            questionId: "t1",
+            submittedCode: "const x = 1 + 2;",
+            selectedIndex: 2,
+            hintsUsed: 0,
+            solutionRevealed: false,
+            attempts: 1,
+        },
+    }, { deps });
+    assert.equal(testRes.attempt.meta.locked, true);
+    assert.equal(testRes.attempt.meta.codeCheck.passed, true);
+    assert.equal(testRes.attempt.score, 100);
+
+    await assert.rejects(
+        () =>
+            submitAssessment("u1", {
+                topic: "JavaScript",
+                nodeId: "closures",
+                nodeTitle: "Closures",
+                source: "practice",
+                attemptId: "p-bad-url",
+                answers: { repoUrl: "https://evil.example.com/foo/bar", checkedSteps: [0] },
+            }, { deps }),
+        /valid GitHub repository URL/
+    );
+
+    const projRes = await submitAssessment("u1", {
+        topic: "JavaScript",
+        nodeId: "closures",
+        nodeTitle: "Closures",
+        source: "practice",
+        attemptId: "p-repo-1",
+        answers: { repoUrl: "https://github.com/octocat/hello-world", checkedSteps: [0, 1, 2] },
+    }, { deps });
+    assert.equal(projRes.attempt.meta.repoUrl, "https://github.com/octocat/hello-world");
+    assert.equal(projRes.attempt.meta.locked, true);
+    assert.equal(projRes.attempt.score, 100);
+
+    const latest = await getLatestAttempts("u1", { topic: "JavaScript", nodeId: "closures" }, { deps });
+    assert.equal(latest.test.meta.submittedCode, "const x = 1 + 2;");
+    assert.equal(latest.practice.meta.repoUrl, "https://github.com/octocat/hello-world");
+    assert.equal(latest.mcq, null);
 });

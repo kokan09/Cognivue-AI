@@ -12,7 +12,7 @@ import TrackedYouTubePlayer from './TrackedYouTubePlayer';
 import MasteryChip from './MasteryChip';
 import useAuthContext from '../Features/auth/hook/auth.hook';
 import useMastery from '../hooks/useMastery';
-import { createAttemptId, submitAssessment } from '../service/masteryService';
+import { createAttemptId, getNodeAttempts, submitAssessment } from '../service/masteryService';
 
 /**
  * ConceptDetailPanel (Widescreen Optimized)
@@ -37,6 +37,12 @@ function ConceptDetailPanel({
   const updateFromResult = onMasteryUpdate || localMastery.updateFromResult
   const [copiedKey, setCopiedKey] = useState(null)
   const [completedSteps, setCompletedSteps] = useState({})
+  const [repoUrl, setRepoUrl] = useState('')
+  const [projectError, setProjectError] = useState('')
+  const [projectSubmitting, setProjectSubmitting] = useState(false)
+  const [savedAttempts, setSavedAttempts] = useState({ mcq: null, test: null, practice: null })
+  const [mcqDraft, setMcqDraft] = useState(null)
+  const [testDraft, setTestDraft] = useState(null)
   const [selectedVideoId, setSelectedVideoId] = useState(null)
   const panelRef = useRef(null)
   const moduleContentRef = useRef(null)
@@ -76,36 +82,93 @@ function ConceptDetailPanel({
   useEffect(() => {
     lastPracticeRatioRef.current = null
     projectTotalRef.current = 0
-  }, [targetNodeId])
+    setMcqDraft(null)
+    setTestDraft(null)
+    setProjectError('')
+    setRepoUrl('')
+    setCompletedSteps({})
+    setSavedAttempts({ mcq: null, test: null, practice: null })
 
-  const sendPracticeIfChanged = () => {
+    if (!userRef.current || !techName || !targetNodeId) return
+    let cancelled = false
+    getNodeAttempts(techName, targetNodeId)
+      .then((resp) => {
+        if (cancelled) return
+        const attempts = resp?.attempts || { mcq: null, test: null, practice: null }
+        setSavedAttempts(attempts)
+        if (attempts.practice?.meta) {
+          const pMeta = attempts.practice.meta
+          if (typeof pMeta.repoUrl === 'string') setRepoUrl(pMeta.repoUrl)
+          if (Array.isArray(pMeta.checkedSteps)) {
+            const restored = {}
+            for (const idx of pMeta.checkedSteps) restored[idx] = true
+            setCompletedSteps(restored)
+          }
+        }
+      })
+      .catch(() => {
+        // Fail-safe: leave defaults empty
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [techName, targetNodeId])
+
+  const handleAttemptSaved = (source, attempt) => {
+    if (!source || !attempt) return
+    setSavedAttempts((prev) => ({ ...prev, [source]: attempt }))
+  }
+
+  const handleSubmitProject = async (e) => {
+    e?.preventDefault?.()
+    if (projectSubmitting || savedAttempts.practice?.meta?.locked) return
+    const trimmedUrl = repoUrl.trim()
+    const githubRe = /^https:\/\/(www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/i
+    if (!trimmedUrl || !githubRe.test(trimmedUrl)) {
+      setProjectError('Enter a valid GitHub repository URL (https://github.com/owner/repo).')
+      return
+    }
     const meta = nodeMetaRef.current
-    if (!userRef.current || !meta.topic || !meta.nodeId || !meta.nodeTitle) return
-    const total = projectTotalRef.current
-    if (!total || total <= 0) return
+    const total = projectTotalRef.current || 0
     const checkedSteps = Object.keys(completedStepsRef.current)
       .filter((key) => completedStepsRef.current[key])
       .map(Number)
       .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < total)
     const done = checkedSteps.length
-    const ratio = done / total
-    if (ratio === 0 && lastPracticeRatioRef.current === null) return
-    if (lastPracticeRatioRef.current !== null && Math.abs(ratio - lastPracticeRatioRef.current) < 1e-9) return
-    lastPracticeRatioRef.current = ratio
+
+    setProjectError('')
+    if (!userRef.current || !meta.topic || !meta.nodeId || !meta.nodeTitle) {
+      setProjectError('Please sign in to save your project submission.')
+      return
+    }
+
+    setProjectSubmitting(true)
     try {
-      submitAssessment({
+      const res = await submitAssessment({
         topic: meta.topic,
         nodeId: meta.nodeId,
         nodeTitle: meta.nodeTitle,
         source: 'practice',
         attemptId: createAttemptId(),
-        answers: { checkedSteps, done, total },
-        meta: { done, total },
+        answers: { repoUrl: trimmedUrl, checkedSteps, done, total },
+        meta: { repoUrl: trimmedUrl, done, total },
       })
-        .then((res) => updateFromResultRef.current?.(res))
-        .catch(() => {})
-    } catch {
-      // Fail-safe: never block panel close or tab switch
+      behaviorTracker.track('project_step', {
+        topic: meta.topic,
+        nodeId: meta.nodeId,
+        nodeTitle: meta.nodeTitle,
+        moduleType: 'project',
+        value: { submitted: true, repoUrl: trimmedUrl, done, total },
+      })
+      updateFromResultRef.current?.(res)
+      if (res?.attempt) {
+        handleAttemptSaved('practice', res.attempt)
+      }
+    } catch (err) {
+      setProjectError(err?.response?.data?.message || 'Could not submit project. Please try again.')
+    } finally {
+      setProjectSubmitting(false)
     }
   }
   useScrollDepth(moduleContentRef, { topic: techName, nodeId: targetNodeId, moduleType: activeModuleType })
@@ -121,7 +184,6 @@ function ConceptDetailPanel({
     const meta = nodeMetaRef.current
     startConceptTimer()
     return () => {
-      sendPracticeIfChanged()
       const durationMs = stopConceptTimer()
       behaviorTracker.track('concept_close', { topic: meta.topic, nodeId: meta.nodeId, nodeTitle: meta.nodeTitle, durationMs })
     }
@@ -158,9 +220,6 @@ function ConceptDetailPanel({
       const viewValue = { pointerInsideMs: Math.round(pointerInsideMs) }
       if (current.moduleType === 'video') {
         viewValue.videoPointerInsideMs = Math.round(videoPointerInsideMs)
-      }
-      if (current.moduleType === 'project') {
-        sendPracticeIfChanged()
       }
       behaviorTracker.track('module_view', { topic: current.topic, nodeId: current.nodeId, nodeTitle: current.nodeTitle, moduleType: current.moduleType, durationMs, value: viewValue })
       if (durationMs < 5000) {
@@ -406,10 +465,26 @@ function ConceptDetailPanel({
                   {/* TYPE 1: CONCEPTS / THEORY */}
                   {activeModule.type === 'concepts' && (
                     <div className="module-content-block concepts-view">
-                      {content.overview && (
+                      {(content.overview || activeModule.description) && (
                         <div className="concept-overview-box">
                           <h4>Theoretical Breakdown</h4>
-                          <p>{content.overview}</p>
+                          {String(content.overview || activeModule.description)
+                            .split(/\n\s*\n/)
+                            .filter((para) => para.trim())
+                            .map((para, pIdx) => (
+                              <p key={pIdx} className="concept-overview-paragraph">{para.trim()}</p>
+                            ))}
+                        </div>
+                      )}
+
+                      {Array.isArray(content.detailedSections) && content.detailedSections.length > 0 && (
+                        <div className="concept-detailed-sections">
+                          {content.detailedSections.map((sec, sIdx) => (
+                            <div key={sIdx} className="concept-detail-section-card">
+                              <h5>{sec.heading}</h5>
+                              <p>{sec.body}</p>
+                            </div>
+                          ))}
                         </div>
                       )}
 
@@ -421,6 +496,20 @@ function ConceptDetailPanel({
                               <li key={i}>
                                 <span className="checkmark-icon">✓</span>
                                 <span>{pt}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {Array.isArray(content.commonPitfalls) && content.commonPitfalls.length > 0 && (
+                        <div className="concept-pitfalls-box">
+                          <h4>Common Pitfalls to Avoid</h4>
+                          <ul className="keypoints-list">
+                            {content.commonPitfalls.map((pitfall, pIdx) => (
+                              <li key={pIdx}>
+                                <span className="pitfall-icon">!</span>
+                                <span>{pitfall}</span>
                               </li>
                             ))}
                           </ul>
@@ -586,14 +675,34 @@ function ConceptDetailPanel({
                   {/* TYPE 4: MCQs ASSESSMENT */}
                   {activeModule.type === 'mcq' && (
                     <div className="module-content-block mcq-view">
-                      <ModuleMcqQuiz questions={content.questions || []} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} onMasteryUpdate={updateFromResult} />
+                      <ModuleMcqQuiz
+                        questions={content.questions || []}
+                        topic={techName}
+                        nodeId={targetNodeId}
+                        nodeTitle={targetNodeTitle}
+                        onMasteryUpdate={updateFromResult}
+                        savedAttempt={savedAttempts.mcq}
+                        onAttemptSaved={handleAttemptSaved}
+                        draftAnswers={mcqDraft}
+                        onDraftChange={setMcqDraft}
+                      />
                     </div>
                   )}
 
                   {/* TYPE 5: SYNTAX & DEBUGGING CHALLENGE */}
                   {activeModule.type === 'test' && (
                     <div className="module-content-block test-view">
-                      <ModuleSyntaxTest testData={content} topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} onMasteryUpdate={updateFromResult} />
+                      <ModuleSyntaxTest
+                        testData={content}
+                        topic={techName}
+                        nodeId={targetNodeId}
+                        nodeTitle={targetNodeTitle}
+                        onMasteryUpdate={updateFromResult}
+                        savedAttempt={savedAttempts.test}
+                        onAttemptSaved={handleAttemptSaved}
+                        draft={testDraft}
+                        onDraftChange={setTestDraft}
+                      />
                     </div>
                   )}
 
@@ -601,7 +710,12 @@ function ConceptDetailPanel({
                   {activeModule.type === 'project' && (
                     <div className="module-content-block project-view">
                       <div className="project-brief-card">
-                        <h5>Project Objective</h5>
+                        <div className="project-brief-header">
+                          <h5>Project Objective</h5>
+                          {savedAttempts.practice?.meta?.locked && (
+                            <span className="module-submitted-badge">Submitted ✓</span>
+                          )}
+                        </div>
                         <p className="project-objective">
                           {content.taskGoal || 'Construct an end-to-end practical project applying the core concepts learned.'}
                         </p>
@@ -612,15 +726,20 @@ function ConceptDetailPanel({
                             <ul className="steps-list">
                               {content.requirements.map((req, rIdx) => {
                                 const isChecked = !!completedSteps[rIdx]
+                                const isProjectLocked = Boolean(savedAttempts.practice?.meta?.locked)
                                 return (
                                   <li
                                     key={rIdx}
                                     className={`checklist-item ${isChecked ? 'completed-item' : ''}`}
-                                    onClick={() => handleToggleStep(rIdx)}
+                                    onClick={() => {
+                                      if (!isProjectLocked) handleToggleStep(rIdx)
+                                    }}
                                     role="checkbox"
                                     aria-checked={isChecked}
-                                    tabIndex={0}
+                                    aria-disabled={isProjectLocked}
+                                    tabIndex={isProjectLocked ? -1 : 0}
                                     onKeyDown={(e) => {
+                                      if (isProjectLocked) return
                                       if (e.key === ' ' || e.key === 'Enter') {
                                         e.preventDefault()
                                         handleToggleStep(rIdx)
@@ -637,6 +756,53 @@ function ConceptDetailPanel({
                             </ul>
                           </div>
                         )}
+
+                        <form className="project-submit-form" onSubmit={handleSubmitProject}>
+                          <label htmlFor={`project-repo-${targetNodeId || 'default'}`} className="syntax-editor-label">
+                            GitHub Repository URL
+                          </label>
+                          {savedAttempts.practice?.meta?.locked ? (
+                            <div className="project-submitted-card" role="status">
+                              <strong>Project Submitted ✓</strong>
+                              <a
+                                href={savedAttempts.practice.meta.repoUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="project-repo-link"
+                              >
+                                {savedAttempts.practice.meta.repoUrl}
+                              </a>
+                              <span className="mcq-summary-sub">
+                                Completed {savedAttempts.practice.meta.checked ?? 0} / {savedAttempts.practice.meta.total ?? (content.requirements?.length || 0)} milestones ({Math.round(Number(savedAttempts.practice.score) || 0)}%)
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="project-submit-row">
+                              <input
+                                id={`project-repo-${targetNodeId || 'default'}`}
+                                type="url"
+                                className="project-repo-input"
+                                value={repoUrl}
+                                onChange={(e) => {
+                                  setRepoUrl(e.target.value)
+                                  setProjectError('')
+                                }}
+                                placeholder="https://github.com/username/repository"
+                                disabled={projectSubmitting}
+                              />
+                              <button
+                                type="submit"
+                                className="button button-small mcq-check-btn"
+                                disabled={projectSubmitting}
+                              >
+                                {projectSubmitting ? 'Submitting…' : 'Submit Project'}
+                              </button>
+                            </div>
+                          )}
+                          {projectError && (
+                            <p className="module-inline-error" role="alert">{projectError}</p>
+                          )}
+                        </form>
                       </div>
                     </div>
                   )}

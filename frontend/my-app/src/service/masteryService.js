@@ -41,3 +41,10 @@ export async function getConceptMastery(conceptId) {
   const response = await API.get(`/mastery/concept/${encodeURIComponent(conceptId)}`)
   return response.data
 }
+
+export async function getNodeAttempts(topic, nodeId) {
+  const response = await API.get('/mastery/attempts', {
+    params: { topic, nodeId },
+  })
+  return response.data
+}

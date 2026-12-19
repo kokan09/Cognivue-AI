@@ -70,11 +70,34 @@ function HomePage({ theme, setTheme }) {
 
     try {
       const backendGraph = await generateKnowledgeGraph(topicName)
+      const rawNodes = Array.isArray(backendGraph.nodes) ? backendGraph.nodes : []
       const rootNode =
-        backendGraph.nodes.find((node) => node.parentId === null) ||
-        backendGraph.nodes.find((node) => node.level === 0)
+        rawNodes.find((node) => node.parentId === null) ||
+        rawNodes.find((node) => node.level === 0) ||
+        rawNodes[0]
+
+      const nodeById = new Map(rawNodes.map((n) => [n.id, n]))
+      const nodeByTitle = new Map(
+        rawNodes.map((n) => [String(n.title || '').trim().toLowerCase(), n])
+      )
+
+      const resolveParentId = (node) => {
+        if (!rootNode || node.id === rootNode.id) return null
+        if (node.parentId && nodeById.has(node.parentId)) return node.parentId
+        if (node.parentId) {
+          const match = nodeByTitle.get(String(node.parentId).trim().toLowerCase())
+          if (match && match.id !== node.id) return match.id
+        }
+        return rootNode.id
+      }
+
+      const normalizedNodes = rawNodes.map((node) => ({
+        ...node,
+        parentId: resolveParentId(node),
+      }))
+
       const childNodesByParent = new Map()
-      backendGraph.nodes.forEach((node) => {
+      normalizedNodes.forEach((node) => {
         if (!node.parentId) return
         const children = childNodesByParent.get(node.parentId) || []
         children.push(node)
@@ -82,16 +105,16 @@ function HomePage({ theme, setTheme }) {
       })
 
       const mapNode = (node) => ({
-          id: node.id,
-          label: node.title,
-          description: node.description,
-          level: node.level,
-          parentId: node.parentId,
-          prerequisites: node.prerequisites,
-          subConcepts: (childNodesByParent.get(node.id) || []).map(mapNode)
-        })
+        id: node.id,
+        label: node.title,
+        description: node.description,
+        level: node.level,
+        parentId: node.parentId,
+        prerequisites: node.prerequisites || [],
+        subConcepts: (childNodesByParent.get(node.id) || []).map(mapNode)
+      })
 
-      const conceptNodes = backendGraph.nodes
+      const conceptNodes = normalizedNodes
         .filter((node) => node.id !== rootNode?.id && (
           node.parentId === rootNode?.id || (!rootNode && node.level === 1)
         ))
@@ -103,7 +126,7 @@ function HomePage({ theme, setTheme }) {
           icon: technology?.icon || '⚡',
           rootNodeId: rootNode?.id
         },
-        nodes: backendGraph.nodes.map((node) => ({
+        nodes: normalizedNodes.map((node) => ({
           id: node.id,
           label: node.title,
           description: node.description,

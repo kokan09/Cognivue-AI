@@ -5,6 +5,7 @@ import { validateRequest } from "../validator/auth.validator.js";
 import {
     getConceptMasteryController,
     getFrontierController,
+    getLatestAttemptsController,
     getTopicMasteryController,
     listMasteryController,
     postAssessmentController,
@@ -56,9 +57,24 @@ const validateFrontierQuery = [
     validateRequest,
 ];
 
+const validateAttemptsQuery = [
+    query("topic")
+        .isString()
+        .trim()
+        .notEmpty()
+        .withMessage("topic query parameter is required"),
+    query("nodeId")
+        .isString()
+        .trim()
+        .notEmpty()
+        .withMessage("nodeId query parameter is required"),
+    validateRequest,
+];
+
 router.use(verifyToken);
 
 router.post("/assessments", validateAssessment, postAssessmentController);
+router.get("/attempts", validateAttemptsQuery, getLatestAttemptsController);
 router.get("/", listMasteryController);
 router.get("/topic/:topicKey", getTopicMasteryController);
 router.get("/frontier", validateFrontierQuery, getFrontierController);
