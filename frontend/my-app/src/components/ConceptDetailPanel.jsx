@@ -29,6 +29,8 @@ function ConceptDetailPanel({
   onClose,
   modulesLoading = false,
   modulesError = '',
+  moduleStatus = {},
+  onRetryModule,
   masteryRecord,
   onMasteryUpdate
 }) {
@@ -87,6 +89,7 @@ function ConceptDetailPanel({
     setProjectError('')
     setRepoUrl('')
     setCompletedSteps({})
+    setSelectedVideoId(null)
     setSavedAttempts({ mcq: null, test: null, practice: null })
 
     if (!userRef.current || !techName || !targetNodeId) return
@@ -125,7 +128,12 @@ function ConceptDetailPanel({
     if (projectSubmitting || savedAttempts.practice?.meta?.locked) return
     const trimmedUrl = repoUrl.trim()
     const githubRe = /^https:\/\/(www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/i
-    if (!trimmedUrl || !githubRe.test(trimmedUrl)) {
+    const isAcademicActivity = content?.activityType === 'academic'
+    if (trimmedUrl && !githubRe.test(trimmedUrl)) {
+      setProjectError('Enter a valid GitHub repository URL (https://github.com/owner/repo).')
+      return
+    }
+    if (!isAcademicActivity && !trimmedUrl) {
       setProjectError('Enter a valid GitHub repository URL (https://github.com/owner/repo).')
       return
     }
@@ -137,6 +145,11 @@ function ConceptDetailPanel({
       .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < total)
     const done = checkedSteps.length
 
+    if (isAcademicActivity && !trimmedUrl && done === 0) {
+      setProjectError('Check at least one completed milestone or provide a GitHub repository URL.')
+      return
+    }
+
     setProjectError('')
     if (!userRef.current || !meta.topic || !meta.nodeId || !meta.nodeTitle) {
       setProjectError('Please sign in to save your project submission.')
@@ -145,14 +158,20 @@ function ConceptDetailPanel({
 
     setProjectSubmitting(true)
     try {
+      const answersPayload = { checkedSteps, done, total }
+      const metaPayload = { done, total }
+      if (trimmedUrl) {
+        answersPayload.repoUrl = trimmedUrl
+        metaPayload.repoUrl = trimmedUrl
+      }
       const res = await submitAssessment({
         topic: meta.topic,
         nodeId: meta.nodeId,
         nodeTitle: meta.nodeTitle,
         source: 'practice',
         attemptId: createAttemptId(),
-        answers: { repoUrl: trimmedUrl, checkedSteps, done, total },
-        meta: { repoUrl: trimmedUrl, done, total },
+        answers: answersPayload,
+        meta: metaPayload,
       })
       behaviorTracker.track('project_step', {
         topic: meta.topic,
@@ -172,11 +191,23 @@ function ConceptDetailPanel({
     }
   }
   useScrollDepth(moduleContentRef, { topic: techName, nodeId: targetNodeId, moduleType: activeModuleType })
+  const targetModulesForVideo = targetNode?.modules || concept?.modules || []
+  const videoMod = targetModulesForVideo.find((m) => m.type === 'video')
+  const aiVideoQuery = videoMod?.content?.searchQueries?.[0]
+  const parentTitle = concept && concept.id !== targetNode?.id ? (concept.label || concept.title || '') : ''
+  const deterministicVideoQuery = targetNode
+    ? `${techName} ${parentTitle ? `${parentTitle} ` : ''}${targetNode.label || targetNode.title} explained`.replace(/\s+/g, ' ').trim()
+    : null
   const videoQuery = activeModuleType === 'video' && targetNode
-    ? `${techName} ${targetNode.label || targetNode.title} tutorial`
+    ? (aiVideoQuery || deterministicVideoQuery)
     : null
   const { videos, loading: videosLoading, error: videosError, retry: retryVideos } =
-    useYoutubeVideos(videoQuery)
+    useYoutubeVideos(videoQuery, {
+      topic: techName,
+      parentConcept: parentTitle,
+      concept: targetNodeTitle,
+      level: targetNode?.difficulty || '',
+    })
 
   // Dwell timer for total active time on this concept node
   useEffect(() => {
@@ -443,16 +474,40 @@ function ConceptDetailPanel({
               )}
             </div>
 
-            {/* Content Body based on Module Type */}
+            {/* Content Body based on Module Type (per-module independent loading/error/retry) */}
             <div className="module-card-body">
-              {modulesLoading ? (
-                <div className="module-generation-loading" role="status">
-                  <span className="module-generation-spinner" aria-hidden="true" />
-                  <span>Generating learning modules...</span>
-                </div>
-              ) : modulesError ? (
-                <p role="alert">{modulesError}</p>
-              ) : (
+              {(() => {
+                const currentStatus = moduleStatus?.[activeModuleType] || {}
+                const isCurrentLoading = activeModuleType !== 'video' && (Boolean(currentStatus.loading) || modulesLoading)
+                const currentError = activeModuleType !== 'video' ? (currentStatus.error || modulesError) : ''
+
+                if (isCurrentLoading) {
+                  return (
+                    <div className="module-generation-loading" role="status">
+                      <span className="module-generation-spinner" aria-hidden="true" />
+                      <span>Generating {typeMeta.label || activeModuleType} module...</span>
+                    </div>
+                  )
+                }
+
+                if (currentError) {
+                  return (
+                    <div className="video-search-error" role="alert">
+                      <span>{currentError}</span>
+                      {onRetryModule && (
+                        <button
+                          type="button"
+                          className="copy-code-btn"
+                          onClick={() => onRetryModule(activeModuleType)}
+                        >
+                          Retry {typeMeta.label || activeModuleType}
+                        </button>
+                      )}
+                    </div>
+                  )
+                }
+
+                return (
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeModule.type}
@@ -465,6 +520,13 @@ function ConceptDetailPanel({
                   {/* TYPE 1: CONCEPTS / THEORY */}
                   {activeModule.type === 'concepts' && (
                     <div className="module-content-block concepts-view">
+                      {content.simpleExplanation && (
+                        <div className="concept-overview-box" style={{ borderLeft: '3px solid var(--accent)', paddingLeft: '0.9rem' }}>
+                          <h4>Intuition &amp; Simple Explanation</h4>
+                          <p className="concept-overview-paragraph">{content.simpleExplanation}</p>
+                        </div>
+                      )}
+
                       {(content.overview || activeModule.description) && (
                         <div className="concept-overview-box">
                           <h4>Theoretical Breakdown</h4>
@@ -477,6 +539,20 @@ function ConceptDetailPanel({
                         </div>
                       )}
 
+                      {Array.isArray(content.terminology) && content.terminology.length > 0 && (
+                        <div className="concept-keypoints-box">
+                          <h4>Key Terminology</h4>
+                          <ul className="keypoints-list">
+                            {content.terminology.map((item, tIdx) => (
+                              <li key={tIdx}>
+                                <span className="checkmark-icon">•</span>
+                                <span><strong>{item.term}:</strong> {item.definition}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
                       {Array.isArray(content.detailedSections) && content.detailedSections.length > 0 && (
                         <div className="concept-detailed-sections">
                           {content.detailedSections.map((sec, sIdx) => (
@@ -485,6 +561,56 @@ function ConceptDetailPanel({
                               <p>{sec.body}</p>
                             </div>
                           ))}
+                        </div>
+                      )}
+
+                      {Array.isArray(content.realWorldExamples) && content.realWorldExamples.length > 0 && (
+                        <div className="concept-keypoints-box">
+                          <h4>Real-World Examples</h4>
+                          <ul className="keypoints-list">
+                            {content.realWorldExamples.map((ex, rIdx) => (
+                              <li key={rIdx}>
+                                <span className="checkmark-icon">🌍</span>
+                                <span>{ex}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {Array.isArray(content.technicalExamples) && content.technicalExamples.length > 0 && (
+                        <div className="concept-keypoints-box">
+                          <h4>Technical Examples</h4>
+                          <ul className="keypoints-list">
+                            {content.technicalExamples.map((ex, teIdx) => (
+                              <li key={teIdx}>
+                                <span className="checkmark-icon">⚙️</span>
+                                <span>{ex}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {content.diagram && (
+                        <div className="concept-code-box">
+                          <div className="code-header-bar">
+                            <span className="code-lang-tag">CONCEPT DIAGRAM</span>
+                          </div>
+                          <pre className="code-pre-block">
+                            <code>{content.diagram}</code>
+                          </pre>
+                        </div>
+                      )}
+
+                      {content.mathExample && (
+                        <div className="concept-code-box">
+                          <div className="code-header-bar">
+                            <span className="code-lang-tag">WORKED MATHEMATICAL EXAMPLE</span>
+                          </div>
+                          <pre className="code-pre-block">
+                            <code>{content.mathExample}</code>
+                          </pre>
                         </div>
                       )}
 
@@ -692,6 +818,13 @@ function ConceptDetailPanel({
                   {/* TYPE 5: SYNTAX & DEBUGGING CHALLENGE */}
                   {activeModule.type === 'test' && (
                     <div className="module-content-block test-view">
+                      {content.syntaxLanguage && (
+                        <div style={{ marginBottom: '0.65rem' }}>
+                          <span className="graph-tag-badge" style={{ fontSize: '0.75rem', padding: '0.2rem 0.6rem' }}>
+                            Notation / Language: {content.syntaxLanguage}
+                          </span>
+                        </div>
+                      )}
                       <ModuleSyntaxTest
                         testData={content}
                         topic={techName}
@@ -759,7 +892,9 @@ function ConceptDetailPanel({
 
                         <form className="project-submit-form" onSubmit={handleSubmitProject}>
                           <label htmlFor={`project-repo-${targetNodeId || 'default'}`} className="syntax-editor-label">
-                            GitHub Repository URL
+                            {content.activityType === 'academic'
+                              ? 'GitHub Repository URL (Optional for academic/design tasks)'
+                              : 'GitHub Repository URL'}
                           </label>
                           {savedAttempts.practice?.meta?.locked ? (
                             <div className="project-submitted-card" role="status">
@@ -808,7 +943,8 @@ function ConceptDetailPanel({
                   )}
                   </motion.div>
                 </AnimatePresence>
-              )}
+                )
+              })()}
             </div>
           </div>
         </main>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import ConceptDetailPanel from './ConceptDetailPanel'
-import { generateNodeModules } from "../service/knowledgeGraphService";
+import { generateSingleNodeModule } from "../service/knowledgeGraphService";
 import behaviorTracker from "../service/behaviorTracker";
 import useAuthContext from "../Features/auth/hook/auth.hook";
 import useMastery from "../hooks/useMastery";
@@ -25,23 +25,22 @@ function formatConceptLines(label) {
  * Calculates balanced, harmonic circular coordinates for concept nodes
  * Ensures a perfectly round, spread-out circular planetary orbit
  */
-function calculateConceptCoordinates(totalConcepts, idx, centerX, centerY) {
+function calculateConceptCoordinates(totalConcepts, idx, centerX, centerY, orbitRadius = 320) {
   if (totalConcepts === 1) {
-    return { x: centerX, y: centerY - 300, angle: -Math.PI / 2 }
+    return { x: centerX, y: centerY - orbitRadius, angle: -Math.PI / 2 }
   }
 
   if (totalConcepts === 2) {
     // Balanced horizontal layout across the circular canvas
     const isLeft = idx === 0
-    const x = isLeft ? centerX - 320 : centerX + 320
+    const x = isLeft ? centerX - orbitRadius : centerX + orbitRadius
     const y = centerY
     const angle = isLeft ? Math.PI : 0
     return { x, y, angle }
   }
 
   // 3 or more concepts:
-  // Grand, spread-out circular orbit that fully occupies the screen
-  const orbitRadius = 320
+  // Grand, spread-out circular orbit that scales with concept count
   const angle = (idx / totalConcepts) * (2 * Math.PI) - Math.PI / 2
   const x = Math.round(centerX + orbitRadius * Math.cos(angle))
   const y = Math.round(centerY + orbitRadius * Math.sin(angle))
@@ -59,32 +58,34 @@ function KnowledgeGraphView({
   const { byNodeId: masteryByNodeId, updateFromResult: updateMasteryFromResult } = useMastery(tech?.name)
 
   // 1. Root Core expansion state:
-  // Level 0 (false): Only the central MERN Stack / Tech node is displayed with invitation badge
+  // Level 0 (false): Only the central Tech node is displayed with invitation badge
   // Level 1 (true, expandedConceptId=null): Concepts revealed along orbit WITHOUT subnodes
-  // Level 2 (true, expandedConceptId=ID): Focused concept zoomed in and its 6 subnodes blossom outward
+  // Level 2 (true, expandedConceptId=ID): Focused concept zoomed in and its subnodes blossom outward
   const [isRootExpanded, setIsRootExpanded] = useState(false)
   const [expandedConceptId, setExpandedConceptId] = useState(null)
+
+  // Sync sidebar / external concept selection directly into the interactive graph
+  useEffect(() => {
+    if (!selectedConceptId || !conceptNodes.some((c) => c.id === selectedConceptId)) return
+    setIsRootExpanded(true)
+    setExpandedConceptId(selectedConceptId)
+  }, [selectedConceptId, conceptNodes])
 
   // 2. Active Sub-node state (opens full Theory / Test / Module page)
   const [activeSubnode, setActiveSubnode] = useState(null)
   const [activeParentConcept, setActiveParentConcept] = useState(null)
   const [activeModuleType, setActiveModuleType] = useState('concepts')
   const [modulesByNode, setModulesByNode] = useState({});
-  const [modulesLoading, setModulesLoading] = useState(false);
-  const [modulesError, setModulesError] = useState("");
+  const [moduleStatusByNode, setModuleStatusByNode] = useState({});
   const openedNodesRef = useRef(new Set());
-  // Balanced Circular SVG geometry (1000 x 800) - Expansive and fills the screen with zero vertical scrolling
-  const viewWidth = 1000
-  const viewHeight = 800
+  const modulesAbortRef = useRef(null);
+  // Adaptive Circular SVG geometry so larger academic graphs never overlap or clip
+  const totalConcepts = conceptNodes.length || 1
+  const orbitRadius = Math.max(320, 320 + Math.max(0, totalConcepts - 6) * 28)
+  const viewWidth = Math.max(1000, Math.round(orbitRadius * 3.15))
+  const viewHeight = Math.max(800, Math.round(orbitRadius * 2.55))
   const centerX = viewWidth / 2
   const centerY = viewHeight / 2
-
-  // Pure Grand Circular Track Geometry (Equal X and Y radius)
-  const orbitRadius = 320
-  const totalConcepts = conceptNodes.length || 1
-
-  // Distance of subnodes when focused in Level 2: 160px
-  const expandedSubnodeDist = 160
 
   // Calculate coordinates for all concept nodes
   const conceptPositions = conceptNodes.map((concept, idx) => {
@@ -92,11 +93,13 @@ function KnowledgeGraphView({
       totalConcepts,
       idx,
       centerX,
-      centerY
+      centerY,
+      orbitRadius
     )
     const textLines = formatConceptLines(concept.label)
     const subConcepts = concept.subConcepts || []
     const totalSubs = subConcepts.length || 6
+    const expandedSubnodeDist = Math.max(160, 160 + Math.max(0, totalSubs - 4) * 18)
 
     const subnodes = subConcepts.map((sub, sIdx) => {
       const subAngle = (sIdx / totalSubs) * (2 * Math.PI) - Math.PI / 2
@@ -237,52 +240,140 @@ function KnowledgeGraphView({
     }
   }
 
-  // Handle clicking a subnode -> Open its interactive learning module modal
-  const handleSubnodeClick = async (sub, parent) => {
+  const loadSingleModule = async (node, moduleType, { forceRegenerate = false } = {}) => {
+    if (!node || !moduleType || moduleType === "video") return;
+    const topic = tech?.name || "Programming";
+    const nodeId = node.id;
+
+    // Already loaded and not forcing regenerate
+    const existingList = modulesByNode[nodeId] || [];
+    if (!forceRegenerate && existingList.some((m) => m.type === moduleType)) {
+      return;
+    }
+
+    // Already loading this exact module
+    if (!forceRegenerate && moduleStatusByNode[nodeId]?.[moduleType]?.loading) {
+      return;
+    }
+
+    const controller = new AbortController();
+    modulesAbortRef.current = controller;
+
+    setModuleStatusByNode((prev) => ({
+      ...prev,
+      [nodeId]: {
+        ...(prev[nodeId] || {}),
+        [moduleType]: { loading: true, error: "" },
+      },
+    }));
+
+    try {
+      const mod = await generateSingleNodeModule(
+        topic,
+        node.label,
+        nodeId,
+        moduleType,
+        {
+          mode: tech?.mode || "general",
+          scope: tech?.scope || "subject",
+          forceRegenerate,
+          signal: controller.signal,
+        }
+      );
+
+      setModulesByNode((current) => {
+        const list = current[nodeId] || [];
+        const updated = [...list.filter((m) => m.type !== moduleType), mod];
+        return { ...current, [nodeId]: updated };
+      });
+
+      setActiveSubnode((current) => {
+        if (current?.id !== nodeId) return current;
+        const list = current.modules || [];
+        const updated = [...list.filter((m) => m.type !== moduleType), mod];
+        return { ...current, modules: updated };
+      });
+
+      setModuleStatusByNode((prev) => ({
+        ...prev,
+        [nodeId]: {
+          ...(prev[nodeId] || {}),
+          [moduleType]: { loading: false, error: "" },
+        },
+      }));
+    } catch (error) {
+      if (
+        error?.name === "CanceledError" ||
+        error?.name === "AbortError" ||
+        error?.code === "ERR_CANCELED"
+      ) {
+        setModuleStatusByNode((prev) => ({
+          ...prev,
+          [nodeId]: {
+            ...(prev[nodeId] || {}),
+            [moduleType]: { loading: false, error: "" },
+          },
+        }));
+        return;
+      }
+      const status = error?.response?.status;
+      const serverMsg = error?.response?.data?.message;
+      let actionableMsg = serverMsg;
+      if (!actionableMsg) {
+        if (status === 404) {
+          actionableMsg = `Backend endpoint for ${moduleType} module was not found (HTTP 404). Restart the backend server.`;
+        } else if (error?.code === "ERR_NETWORK") {
+          actionableMsg = "Cannot reach the backend server at localhost:5000. Ensure the backend is running.";
+        } else if (error?.code === "ECONNABORTED") {
+          actionableMsg = `Request for ${moduleType} module timed out. Click Retry to try again.`;
+        } else {
+          actionableMsg = `Could not load ${moduleType} module (${error?.message || "unexpected error"}).`;
+        }
+      }
+      setModuleStatusByNode((prev) => ({
+        ...prev,
+        [nodeId]: {
+          ...(prev[nodeId] || {}),
+          [moduleType]: {
+            loading: false,
+            error: actionableMsg,
+          },
+        },
+      }));
+    }
+  };
+
+  // Handle clicking a subnode -> Open learning workspace immediately & load M01 Theory first
+  const handleSubnodeClick = (sub, parent) => {
     const topic = tech?.name || "Programming";
     const parentId = sub.parentId || parent?.id || null;
     behaviorTracker.track("concept_open", { topic, nodeId: sub.id, nodeTitle: sub.label, value: { parentId } });
     const missingPrereqs = (sub.prerequisites || []).filter((id) => !openedNodesRef.current.has(id));
     if (missingPrereqs.length > 0) behaviorTracker.track("skip", { topic, nodeId: sub.id, nodeTitle: sub.label, value: { reason: "prerequisite", missing: missingPrereqs } });
     openedNodesRef.current.add(sub.id);
-    setActiveSubnode(sub);
-    setActiveParentConcept(parent || expandedConcept);
-    setActiveModuleType("concepts");
-    setModulesError("");
 
-    const cachedModules = modulesByNode[sub.id];
-
-    if (cachedModules) {
-      setActiveSubnode({ ...sub, modules: cachedModules });
-      return;
+    if (modulesAbortRef.current) {
+      modulesAbortRef.current.abort();
     }
 
-    setModulesLoading(true);
+    const cachedModules = modulesByNode[sub.id] || [];
+    setActiveSubnode({ ...sub, modules: cachedModules });
+    setActiveParentConcept(parent || expandedConcept);
+    setActiveModuleType("concepts");
 
-    try {
-      const modules = await generateNodeModules(
-        tech?.name || "Programming",
-        sub.label,
-        sub.id
-      );
-
-      setModulesByNode((current) => ({
-        ...current,
-        [sub.id]: modules,
-      }));
-
-      setActiveSubnode((current) =>
-        current?.id === sub.id ? { ...current, modules } : current
-      );
-    } catch (error) {
-      setModulesError(
-        error.response?.data?.message || "Could not generate modules."
-      );
-    } finally {
-      setModulesLoading(false);
+    // Prioritize M01 Theory immediately; M02 Video fetches independently inside ConceptDetailPanel
+    if (!cachedModules.some((m) => m.type === "concepts")) {
+      loadSingleModule(sub, "concepts");
     }
 
     onSelectModule?.(sub, parent);
+  };
+
+  const handleSelectModuleTab = (type) => {
+    setActiveModuleType(type);
+    if (activeSubnode && type !== "video") {
+      loadSingleModule(activeSubnode, type);
+    }
   };
 
   // Handle collapsing focus
@@ -621,26 +712,36 @@ function KnowledgeGraphView({
                                   damping: 23,
                                   delay: sIdx * 0.035
                                 }}
-                                style={{ cursor: 'pointer' }}
+                                style={{ cursor: 'pointer', pointerEvents: 'all' }}
                                 className={`subnode-svg-group is-subnode-expanded${masteryClass ? ` ${masteryClass}` : ''}`}
+                                data-node-id={sub.id}
+                                data-parent-concept-id={pos.id}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   handleSubnodeClick(sub, pos)
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    handleSubnodeClick(sub, pos)
+                                  }
                                 }}
                                 tabIndex={0}
                                 role="button"
                                 aria-label={`Sub-concept: ${sub.label}. Click to open Theory & Tests.`}
                               >
-                                {/* Outer glowing aura ring */}
+                                {/* Outer glowing aura ring (pointerEvents none so it never blocks) */}
                                 <circle
                                   cx={0}
                                   cy={0}
                                   r={34}
                                   stroke={subColor}
+                                  pointerEvents="none"
                                   className="zoomed-subnode-aura-ring"
                                 />
 
-                                {/* Subnode circle */}
+                                {/* Subnode circle (explicit pointerEvents="all" hit target) */}
                                 <circle
                                   cx={0}
                                   cy={0}
@@ -648,6 +749,7 @@ function KnowledgeGraphView({
                                   stroke={subColor}
                                   strokeWidth={3}
                                   fill="var(--surface-alt)"
+                                  pointerEvents="all"
                                   className="subnode-svg-circle"
                                 />
 
@@ -709,9 +811,18 @@ function KnowledgeGraphView({
                     {/* B. MAIN CONCEPT NODE (CLICKABLE TO ZOOM AND REVEAL SUBNODES) */}
                     <g
                       className={`concept-node-svg-group ${isThisExpanded ? 'is-active-expanded-node' : ''} ${isSelected ? 'active-concept-node' : ''}`}
+                      style={{ cursor: 'pointer', pointerEvents: isDimmed ? 'none' : 'all' }}
+                      data-concept-id={pos.id}
                       onClick={(e) => {
                         e.stopPropagation()
                         handleConceptClick(pos.id)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          handleConceptClick(pos.id)
+                        }
                       }}
                       data-track="graph_concept_toggle"
                       data-track-action={isThisExpanded ? 'collapse' : 'expand'}
@@ -727,6 +838,7 @@ function KnowledgeGraphView({
                         cx={0}
                         cy={0}
                         r={isThisExpanded ? 78 : 62}
+                        pointerEvents="none"
                         className="concept-svg-aura"
                         style={{
                           opacity: isThisExpanded ? 0.95 : undefined,
@@ -741,6 +853,7 @@ function KnowledgeGraphView({
                         cy={0}
                         r={isThisExpanded ? 66 : 52}
                         strokeWidth={isThisExpanded ? 3.6 : 2.6}
+                        pointerEvents="all"
                         fill={
                           isThisExpanded
                             ? 'color-mix(in srgb, var(--accent-strong) 25%, var(--surface))'
@@ -847,10 +960,10 @@ function KnowledgeGraphView({
                 subConcept={activeSubnode}
                 techName={tech?.name || "Technology"}
                 activeModuleType={activeModuleType}
-                onSelectModuleType={setActiveModuleType}
+                onSelectModuleType={handleSelectModuleTab}
                 onClose={handleCloseDetail}
-                modulesLoading={modulesLoading}
-                modulesError={modulesError}
+                moduleStatus={moduleStatusByNode[activeSubnode.id] || {}}
+                onRetryModule={(type) => loadSingleModule(activeSubnode, type, { forceRegenerate: true })}
                 masteryRecord={masteryByNodeId[activeSubnode.id] || null}
                 onMasteryUpdate={updateMasteryFromResult}
               />

@@ -1,15 +1,16 @@
 import  { useState, useEffect, useRef } from 'react'
 
+const DEFAULT_LOADER_NODES = [
+  { id: 'c1', label: 'Core Syntax & Fundamentals' },
+  { id: 'c2', label: 'Architecture & Patterns' },
+  { id: 'c3', label: 'Data Structures & Logic' },
+  { id: 'c4', label: 'Production Workflows' }
+]
+
 function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes = [], isReady = false, onComplete }) {
-  const nodes = conceptNodes && conceptNodes.length > 0
-    ? conceptNodes
-    : [
-        { id: 'c1', label: 'Core Syntax & Fundamentals' },
-        { id: 'c2', label: 'Architecture & Patterns' },
-        { id: 'c3', label: 'Data Structures & Logic' },
-        { id: 'c4', label: 'Production Workflows' }
-      ]
-  // const nodes = conceptNodes || [].length;
+  const nodes = conceptNodes && conceptNodes.length > 0 ? conceptNodes : DEFAULT_LOADER_NODES
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
 
   const [nodesCount, setnodesCount] = useState(0);
 
@@ -25,15 +26,22 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
 
   const SCAN_DURATION = 2400 // ms per full rotation
 
-  // Dynamic live terminal code streaming & synchronized node scan reveal
+  // Dynamic live terminal code streaming & synchronized node scan reveal (runs once per topic)
   useEffect(() => {
+    const initialNodes = nodesRef.current
+    const count = initialNodes.length || 4
+    setTerminalLines([])
+    setActiveNodeIndex(-1)
+    setProgress(10)
+    setAnimationComplete(false)
+
     const rawLogs = [
       `[INIT] Initializing AST neural compiler for "${techLabel}"...`,
-      `[CONFIG] Target: ${techLabel.toUpperCase()} | ${totalNodes} Knowledge Nodes detected`,
+      `[CONFIG] Target: ${techLabel.toUpperCase()} | ${count} Knowledge Nodes detected`,
       `[IMPORT] Scanning syntax grammar & verified curriculum rules...`,
       `// --- ROADMAP SYNTHESIS PIPELINE ---`,
-      `const roadmap = new CognivuePipeline({ target: "${techLabel}", nodes: ${totalNodes} });`,
-      ...nodes.map((node, i) => `[NODE ${i + 1}] Verified "${node.label}" -> [OK]`),
+      `const roadmap = new CognivuePipeline({ target: "${techLabel}", nodes: ${count} });`,
+      ...initialNodes.map((node, i) => `[NODE ${i + 1}] Verified "${node.label}" -> [OK]`),
       `[SANDBOX] Linking interactive code challenges & quiz engine...`,
       `[STATUS] 0 errors, 0 warnings. Compilation 100% complete.`,
       `[SUCCESS] Visual learning roadmap ready. Mounting to viewport...`
@@ -51,8 +59,8 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
     }, 160)
 
     // Node reveal: triggers exactly when the rotating radar line sweeps across each node angle
-    const nodeTimeouts = nodes.map((_, idx) => {
-      const revealDelay = Math.round((idx / totalNodes) * SCAN_DURATION)
+    const nodeTimeouts = initialNodes.map((_, idx) => {
+      const revealDelay = Math.round((idx / count) * SCAN_DURATION)
       return setTimeout(() => {
         setActiveNodeIndex((prev) => Math.max(prev, idx))
       }, revealDelay)
@@ -63,7 +71,7 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
       setProgress((prev) => {
         if (prev >= 100) {
           clearInterval(progressInterval)
-          setnodesCount((prev) => prev++);
+          setnodesCount((c) => c + 1);
           return 100
         }
         const next = prev + Math.floor(Math.random() * 8 + 8)
@@ -82,7 +90,7 @@ function CurriculumLoader({ topicName, techName, techIcon = '⚡', conceptNodes 
       nodeTimeouts.forEach(clearTimeout)
       clearTimeout(completeTimeout)
     }
-  }, [techTitle, techLabel, totalNodes, nodes, SCAN_DURATION])
+  }, [techTitle, techLabel, SCAN_DURATION])
 
   useEffect(() => {
     if (animationComplete && isReady && onComplete) {

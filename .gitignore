@@ -67,3 +67,5 @@ frontend/my-app/src/data/*.csv
 # Misc
 *.swp
 *.swo
+.mongodb-data/
+frontend/my-app/.env

@@ -307,7 +307,7 @@ function buildPrereqMap(graph, topicKey) {
 
     const edges = Array.isArray(graph?.edges) ? graph.edges : [];
     for (const edge of edges) {
-        if (edge?.relationship !== "prerequisite") continue;
+        if (edge?.relationship !== "prerequisite" && edge?.relationship !== "PREREQUISITE_OF") continue;
         if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue;
         const target = `${topicKey}::${edge.to}`;
         const prereq = `${topicKey}::${edge.from}`;

@@ -1,143 +1,283 @@
-import { generateNodes } from "./ai.service.js";
+import { generateNodes, discoverAdditionalConcepts } from "./ai.service.js";
+import { classifyTopic, validateTopicInput } from "./ai/topicClassifier.js";
+import {
+  repairAndValidateGraph,
+  areConceptsSemanticallyDuplicate,
+  slugifyNodeId,
+} from "./ai/graphValidator.js";
 import KnowledgeGraph from "../models/KnowledgeGraph.js";
+
+const CURRENT_SCHEMA_VERSION = 2;
+const inFlightGraphs = new Map();
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function slugify(value) {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32) || "node";
+function normalizeMode(mode) {
+  return mode === "academic" ? "academic" : "general";
 }
 
-function ensureGraphHierarchy(graphDoc) {
-  if (!graphDoc || !Array.isArray(graphDoc.nodes) || graphDoc.nodes.length === 0) {
-    return graphDoc;
+function normalizeScope(scope) {
+  const valid = new Set(["subject", "unit", "chapter", "concept"]);
+  return valid.has(scope) ? scope : "subject";
+}
+
+async function findCachedGraph(topic, mode, scope) {
+  const topicRegex = new RegExp(`^${escapeRegex(topic)}$`, "i");
+
+  const exact = await KnowledgeGraph.findOne({
+    rootTopic: topicRegex,
+    mode,
+    scope,
+  }).lean();
+
+  if (exact) return exact;
+
+  // Backward compatibility for legacy v1 documents without mode/scope
+  if (mode === "general" && scope === "subject") {
+    return KnowledgeGraph.findOne({
+      rootTopic: topicRegex,
+      $or: [{ mode: { $exists: false } }, { mode: null }],
+    }).lean();
   }
 
-  const raw = graphDoc.toObject ? graphDoc.toObject() : { ...graphDoc };
-  const nodes = raw.nodes.map((n) => ({
-    ...n,
-    prerequisites: Array.isArray(n.prerequisites) ? [...n.prerequisites] : [],
-  }));
+  return null;
+}
 
-  const root =
-    nodes.find((n) => n.parentId === null || n.level === 0) || nodes[0];
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const byTitle = new Map(
-    nodes.map((n) => [String(n.title || "").trim().toLowerCase(), n])
+function isGraphReusable(cachedDoc) {
+  if (!cachedDoc || !Array.isArray(cachedDoc.nodes) || cachedDoc.nodes.length === 0) {
+    return { reusable: false, repaired: null };
+  }
+
+  const { valid, graph } = repairAndValidateGraph(cachedDoc, cachedDoc.rootTopic);
+  if (!graph) {
+    return { reusable: false, repaired: null };
+  }
+
+  if (valid) {
+    return { reusable: true, repaired: { ...cachedDoc, ...graph } };
+  }
+
+  // For v2 graphs accepted via bounded fallback (e.g. narrow sub-concept topics),
+  // reuse if structurally sound (>= 3 Level 1 nodes, >= 4 Level 2 nodes, no cycles)
+  const l1Count = graph.nodes.filter((n) => n.level === 1).length;
+  const l2Count = graph.nodes.filter((n) => n.level === 2).length;
+  if ((cachedDoc.schemaVersion || 1) >= CURRENT_SCHEMA_VERSION && l1Count >= 3 && l2Count >= 4) {
+    return { reusable: true, repaired: { ...cachedDoc, ...graph } };
+  }
+
+  return { reusable: false, repaired: null };
+}
+
+export async function createKnowledgeGraph(topic, options = {}) {
+  const mode = normalizeMode(options.mode);
+  const scope = normalizeScope(options.scope);
+  const forceRegenerate = Boolean(options.forceRegenerate);
+  const dedupeKey = `${String(topic || "").trim().toLowerCase()}::${mode}::${scope}::${forceRegenerate}`;
+
+  if (inFlightGraphs.has(dedupeKey)) {
+    return inFlightGraphs.get(dedupeKey);
+  }
+
+  const promise = (async () => {
+    try {
+    // 1. Fast synchronous input sanity check first
+    const inputCheck = validateTopicInput(topic);
+    if (!inputCheck.valid) {
+      const err = new Error(inputCheck.reason);
+      err.statusCode = 400;
+      err.code = "INVALID_TOPIC";
+      throw err;
+    }
+    const cleanTopic = inputCheck.cleanTopic;
+
+    // 2. Cache-first lookup BEFORE calling Ollama classifier
+    if (!forceRegenerate) {
+      const existing = await findCachedGraph(cleanTopic, mode, scope);
+      if (existing) {
+        const { reusable, repaired } = isGraphReusable(existing);
+        if (reusable) {
+          return {
+            ...repaired,
+            mode: existing.mode || mode,
+            scope: existing.scope || scope,
+            category: existing.category || "other_technical",
+            categoryLabel: existing.categoryLabel || "Technical Subject",
+            classification: existing.classification || null,
+          };
+        }
+      }
+    }
+
+    // 3. Classify topic via Ollama only on cache miss / regeneration
+    const classification = await classifyTopic(cleanTopic, { mode, scope });
+
+    // 3. Generate domain-aware, validated knowledge graph via Ollama
+    const generated = await generateNodes(cleanTopic, {
+      mode,
+      scope,
+      classification,
+    });
+
+    const payload = {
+      rootTopic: generated.rootTopic || cleanTopic,
+      mode,
+      scope,
+      category: classification.category,
+      categoryLabel: classification.categoryLabel,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      classification,
+      nodes: generated.nodes,
+      edges: generated.edges,
+    };
+
+    // 4. Upsert cleanly, handling legacy rootTopic_1 unique index if present
+    try {
+      const saved = await KnowledgeGraph.findOneAndUpdate(
+        {
+          rootTopic: new RegExp(`^${escapeRegex(payload.rootTopic)}$`, "i"),
+          mode,
+          scope,
+        },
+        { $set: payload },
+        { upsert: true, returnDocument: "after" }
+      ).lean();
+
+      return saved || payload;
+    } catch (dbErr) {
+      if (dbErr?.code === 11000 && String(dbErr?.message).includes("rootTopic_1")) {
+        await KnowledgeGraph.collection.dropIndex("rootTopic_1").catch(() => {});
+        const saved = await KnowledgeGraph.findOneAndUpdate(
+          {
+            rootTopic: new RegExp(`^${escapeRegex(payload.rootTopic)}$`, "i"),
+            mode,
+            scope,
+          },
+          { $set: payload },
+          { upsert: true, returnDocument: "after" }
+        ).lean();
+        return saved || payload;
+      }
+      throw dbErr;
+    }
+  } catch (error) {
+    console.error("Create Knowledge Graph Service Error:", error);
+    if (error?.statusCode) {
+      throw error;
+    }
+    const wrapped = new Error("Failed to create knowledge graph", { cause: error });
+    wrapped.statusCode = 500;
+    throw wrapped;
+  }
+  })().finally(() => {
+    inFlightGraphs.delete(dedupeKey);
+  });
+
+  inFlightGraphs.set(dedupeKey, promise);
+  return promise;
+}
+
+/**
+ * Incrementally expands an existing KnowledgeGraph with genuinely new, semantically unique nodes
+ * without deleting or overwriting existing nodes (preserving all user mastery nodeIds).
+ */
+export async function expandKnowledgeGraph(topic, options = {}) {
+  const mode = normalizeMode(options.mode);
+  const scope = normalizeScope(options.scope);
+  const inputCheck = validateTopicInput(topic);
+  if (!inputCheck.valid) {
+    const err = new Error(inputCheck.reason);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const existing = await findCachedGraph(inputCheck.cleanTopic, mode, scope);
+  if (!existing) {
+    const err = new Error(`No existing knowledge graph found for "${inputCheck.cleanTopic}". Generate it first.`);
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const discovered = await discoverAdditionalConcepts(
+    existing.rootTopic,
+    existing.nodes,
+    existing.classification
   );
 
-  // Repair parentId references that used a node title instead of node id
-  for (const node of nodes) {
-    if (node.id === root.id) continue;
-    if (!node.parentId || !byId.has(node.parentId)) {
-      const titleMatch = node.parentId
-        ? byTitle.get(String(node.parentId).trim().toLowerCase())
-        : null;
-      node.parentId = titleMatch && titleMatch.id !== node.id ? titleMatch.id : root.id;
+  const currentNodes = [...existing.nodes];
+  const currentIds = new Set(currentNodes.map((n) => n.id));
+  const root = currentNodes.find((n) => n.level === 0 || n.parentId === null) || currentNodes[0];
+
+  const addedNodes = [];
+  for (const candidate of discovered.newNodes) {
+    if (!candidate?.title?.trim()) continue;
+    const isDup = currentNodes.some((n) =>
+      areConceptsSemanticallyDuplicate(n.title, candidate.title)
+    );
+    if (isDup) continue;
+
+    let id = slugifyNodeId(candidate.id || candidate.title);
+    let counter = 2;
+    while (currentIds.has(id)) {
+      id = `${slugifyNodeId(candidate.id || candidate.title)}-${counter}`;
+      counter += 1;
     }
-    if (!Number.isFinite(node.level) || node.level <= 0) {
-      node.level = node.parentId === root.id ? 1 : 2;
-    }
+    currentIds.add(id);
+
+    const parentId = currentIds.has(candidate.parentId) ? candidate.parentId : root.id;
+    const level = parentId === root.id ? 1 : 2;
+    const node = {
+      id,
+      title: candidate.title.trim(),
+      description: String(candidate.description || "").trim(),
+      level,
+      parentId,
+      difficulty: candidate.difficulty || "intermediate",
+      category: candidate.category || existing.categoryLabel || "",
+      learningObjectives: Array.isArray(candidate.learningObjectives) ? candidate.learningObjectives : [],
+      prerequisites: Array.isArray(candidate.prerequisites)
+        ? candidate.prerequisites.filter((p) => currentIds.has(p) && p !== id && p !== root.id)
+        : [],
+    };
+    currentNodes.push(node);
+    addedNodes.push(node);
   }
 
-  // Ensure every level-1 concept has at least 2 sub-concepts so no node opens an empty orbit
-  const level1Nodes = nodes.filter((n) => n.id !== root.id && n.parentId === root.id);
-  const childCount = new Map();
-  for (const node of nodes) {
-    if (node.parentId) {
-      childCount.set(node.parentId, (childCount.get(node.parentId) || 0) + 1);
-    }
-  }
+  const currentEdges = [...(existing.edges || [])];
+  const edgeKeys = new Set(currentEdges.map((e) => `${e.from}->${e.to}:${e.relationship}`));
 
-  const existingIds = new Set(nodes.map((n) => n.id));
-  const subTemplates = [
-    { suffix: "fundamentals", label: (t) => `${t} Fundamentals`, desc: (t) => `Core principles, syntax, and mental model behind ${t}.` },
-    { suffix: "patterns", label: (t) => `${t} Patterns & Usage`, desc: (t) => `Practical patterns, workflows, and real-world applications of ${t}.` },
-    { suffix: "best-practices", label: (t) => `${t} Best Practices`, desc: (t) => `Common pitfalls, optimization techniques, and debugging strategies for ${t}.` },
-  ];
-
-  for (const l1 of level1Nodes) {
-    if ((childCount.get(l1.id) || 0) > 0) continue;
-    const baseSlug = slugify(l1.id || l1.title);
-    for (const tpl of subTemplates) {
-      let candidateId = `${baseSlug}-${tpl.suffix}`;
-      let counter = 2;
-      while (existingIds.has(candidateId)) {
-        candidateId = `${baseSlug}-${tpl.suffix}-${counter}`;
-        counter += 1;
+  for (const edge of discovered.newEdges) {
+    if (
+      edge &&
+      currentIds.has(edge.from) &&
+      currentIds.has(edge.to) &&
+      edge.from !== edge.to
+    ) {
+      const key = `${edge.from}->${edge.to}:${edge.relationship}`;
+      if (!edgeKeys.has(key)) {
+        edgeKeys.add(key);
+        currentEdges.push({
+          from: edge.from,
+          to: edge.to,
+          relationship: edge.relationship,
+        });
       }
-      existingIds.add(candidateId);
-      nodes.push({
-        id: candidateId,
-        title: tpl.label(l1.title),
-        description: tpl.desc(l1.title),
-        level: 2,
-        parentId: l1.id,
-        prerequisites: [],
-      });
     }
+  }
+
+  if (addedNodes.length > 0 || currentEdges.length > (existing.edges || []).length) {
+    await KnowledgeGraph.updateOne(
+      { _id: existing._id },
+      { $set: { nodes: currentNodes, edges: currentEdges } }
+    );
   }
 
   return {
-    ...raw,
-    nodes,
-    edges: Array.isArray(raw.edges) ? raw.edges : [],
+    ...existing,
+    nodes: currentNodes,
+    edges: currentEdges,
+    addedCount: addedNodes.length,
+    addedNodes,
   };
-}
-
-export async function createKnowledgeGraph(topic) {
-  try {
-    if (!topic || typeof topic !== "string" || !topic.trim()) {
-      throw new Error("A valid topic is required");
-    }
-
-    const cleanTopic = topic.trim();
-    const existingByQuery = await KnowledgeGraph.findOne({
-      rootTopic: new RegExp(`^${escapeRegex(cleanTopic)}$`, "i"),
-    });
-
-    if (existingByQuery) {
-      const upgraded = ensureGraphHierarchy(existingByQuery);
-      if (upgraded.nodes.length !== existingByQuery.nodes.length) {
-        await KnowledgeGraph.updateOne(
-          { _id: existingByQuery._id },
-          { $set: { nodes: upgraded.nodes } }
-        );
-      }
-      return upgraded;
-    }
-
-    const graph = await generateNodes(cleanTopic);
-
-    const existingGraph = await KnowledgeGraph.findOne({
-      rootTopic: new RegExp(`^${escapeRegex(graph.rootTopic)}$`, "i"),
-    });
-
-    if (existingGraph) {
-      const upgraded = ensureGraphHierarchy(existingGraph);
-      if (upgraded.nodes.length !== existingGraph.nodes.length) {
-        await KnowledgeGraph.updateOne(
-          { _id: existingGraph._id },
-          { $set: { nodes: upgraded.nodes } }
-        );
-      }
-      return upgraded;
-    }
-
-    const enriched = ensureGraphHierarchy(graph);
-    const newGraph = await KnowledgeGraph.create(enriched);
-
-    return ensureGraphHierarchy(newGraph);
-  } catch (error) {
-    console.error("Create Knowledge Graph Service Error:", error);
-
-    throw new Error("Failed to create knowledge graph", {
-      cause: error,
-    });
-  }
 }

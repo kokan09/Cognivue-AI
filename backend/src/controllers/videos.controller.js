@@ -1,72 +1,63 @@
-import youtube from "../utils/ytVideo.js";
+import { findEducationalVideosWithMeta } from "../services/video.service.js";
 
 /**
  * @route GET /api/youtube/search
- * @param {*} req 
- * @param {*} res 
- * @returns 
  */
 export const getYouTubeVideos = async (req, res) => {
-    try {
-        const {
-            query,
-            maxResults = 1,
-        } = req.query;
+  try {
+    const {
+      query = "",
+      topic = "",
+      parentConcept = "",
+      concept = "",
+      level = "",
+      maxResults = 6,
+    } = req.query;
 
-        if (!query) {
-            return res.status(400).json({
-                success: false,
-                message: "Search query is required"
-            });
-        }
-
-        const response = await youtube.get("/search", {
-            params: {
-                part: "snippet",
-                q: query,
-                type: "video",
-                maxResults: Math.min(Number(maxResults) || 10, 50),
-                regionCode: "IN",
-                relevanceLanguage: "en"
-            }
-        });
-
-        const videos = response.data.items.map((video) => ({
-            videoId: video.id.videoId,
-
-            title: video.snippet.title,
-
-            description: video.snippet.description,
-
-            channelTitle: video.snippet.channelTitle,
-
-            channelId: video.snippet.channelId,
-
-            publishedAt: video.snippet.publishedAt,
-
-            thumbnail:
-                video.snippet.thumbnails.high?.url ||
-                video.snippet.thumbnails.medium?.url,
-
-            videoUrl: `https://www.youtube.com/watch?v=${video.id.videoId}`
-        }));
-
-        return res.status(200).json({
-            success: true,
-            totalResults: response.data.pageInfo.totalResults,
-            nextPageToken: response.data.nextPageToken || null,
-            videos
-        });
-
-    } catch (error) {
-        console.error(
-            "YouTube API Error:",
-            error.response?.data || error.message
-        );
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to fetch YouTube videos"
-        });
+    if (!query && !concept && !topic) {
+      return res.status(400).json({
+        success: false,
+        code: "MISSING_QUERY",
+        message: "Search query, topic, or concept is required",
+      });
     }
+
+    const result = await findEducationalVideosWithMeta({
+      query: query || `${concept || topic} ${concept && topic ? topic : ""} explained`.replace(/\s+/g, " ").trim(),
+      topic,
+      parentConcept,
+      concept,
+      level,
+      maxResults,
+    });
+
+    if (result.videos.length === 0) {
+      return res.status(200).json({
+        success: true,
+        totalResults: 0,
+        provider: result.provider,
+        fromCache: result.fromCache,
+        message: "No relevant videos were found for this concept.",
+        videos: [],
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      totalResults: result.videos.length,
+      provider: result.provider,
+      fromCache: result.fromCache,
+      videos: result.videos,
+    });
+  } catch (error) {
+    const status = error?.statusCode || 500;
+    const code = error?.code || "PROVIDER_UNAVAILABLE";
+    console.error("YouTube Search Error:", code, error?.message);
+
+    return res.status(status).json({
+      success: false,
+      code,
+      message: error?.message || "YouTube search is temporarily unavailable.",
+    });
+  }
 };

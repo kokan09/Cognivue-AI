@@ -25,9 +25,22 @@ function HomePage({ theme, setTheme }) {
   const [isGraphReady, setIsGraphReady] = useState(false)
   const [error, setError] = useState('')
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+  const [learningMode, setLearningMode] = useState('general')
+  const [learningScope, setLearningScope] = useState('subject')
   const prevTopicRef = useRef(null)
+  const graphAbortRef = useRef(null)
 
   const availableTechs = getAllTechnologies()
+  const coreSubjects = [
+    { id: 'Computer Networks', name: 'Computer Networks', icon: '🌐' },
+    { id: 'DBMS', name: 'DBMS', icon: '🗄️' },
+    { id: 'Operating Systems', name: 'Operating Systems', icon: '⚙️' },
+    { id: 'Object-Oriented Programming', name: 'OOP', icon: '🧩' },
+    { id: 'Blockchain Technology', name: 'Blockchain', icon: '⛓️' },
+    { id: 'Theory of Computation', name: 'TOC', icon: '🔁' },
+    { id: 'Compiler Design', name: 'Compiler Design', icon: '🛠️' },
+    { id: 'Machine Learning', name: 'Machine Learning', icon: '🤖' },
+  ]
 
   // Close modal on Escape key press
   useEffect(() => {
@@ -61,6 +74,12 @@ function HomePage({ theme, setTheme }) {
     if (prevTopicRef.current && prevTopicRef.current !== topicName) behaviorTracker.track('topic_switch', { topic: topicName, value: { from: prevTopicRef.current, to: topicName } })
     prevTopicRef.current = topicName
 
+    if (graphAbortRef.current) {
+      graphAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    graphAbortRef.current = controller
+
     setLoadingTitle(topicName)
     setPendingGraph(null)
     setIsGraphReady(false)
@@ -69,7 +88,11 @@ function HomePage({ theme, setTheme }) {
     setIsModalOpen(false)
 
     try {
-      const backendGraph = await generateKnowledgeGraph(topicName)
+      const backendGraph = await generateKnowledgeGraph(topicName, {
+        mode: learningMode,
+        scope: learningScope,
+        signal: controller.signal,
+      })
       const rawNodes = Array.isArray(backendGraph.nodes) ? backendGraph.nodes : []
       const rootNode =
         rawNodes.find((node) => node.parentId === null) ||
@@ -124,7 +147,11 @@ function HomePage({ theme, setTheme }) {
         tech: {
           name: backendGraph.rootTopic || topicName,
           icon: technology?.icon || '⚡',
-          rootNodeId: rootNode?.id
+          rootNodeId: rootNode?.id,
+          category: backendGraph.category || 'other_technical',
+          categoryLabel: backendGraph.categoryLabel || 'Technical Subject',
+          mode: backendGraph.mode || learningMode,
+          scope: backendGraph.scope || learningScope,
         },
         nodes: normalizedNodes.map((node) => ({
           id: node.id,
@@ -139,6 +166,13 @@ function HomePage({ theme, setTheme }) {
       })
       setIsGraphReady(true)
     } catch (requestError) {
+      if (
+        requestError?.name === 'CanceledError' ||
+        requestError?.name === 'AbortError' ||
+        requestError?.code === 'ERR_CANCELED'
+      ) {
+        return
+      }
       setIsLoading(false)
       setError(requestError.response?.data?.message || 'Unable to generate this learning roadmap.')
     }
@@ -147,14 +181,47 @@ function HomePage({ theme, setTheme }) {
   const handleLoadingComplete = () => {
     if (pendingGraph) {
       setGraphData(pendingGraph)
-      const initialConcept = pendingGraph.conceptNodes[0] || null
+      const params = new URLSearchParams(window.location.search)
+      const urlConceptId = params.get('concept')
+      const matched = urlConceptId
+        ? pendingGraph.conceptNodes.find((c) => c.id === urlConceptId)
+        : null
+      const initialConcept = matched || pendingGraph.conceptNodes[0] || null
       setSelectedConceptId(initialConcept?.id || null)
       setSelectedModule(initialConcept?.modules?.[0] || null)
     }
     setIsLoading(false)
   }
 
+  // Sync active topic & concept into URL query params so refresh preserves selection
+  useEffect(() => {
+    if (!graphData?.tech?.name) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('topic', graphData.tech.name)
+    if (selectedConceptId) url.searchParams.set('concept', selectedConceptId)
+    else url.searchParams.delete('concept')
+    window.history.replaceState({}, '', url.toString())
+  }, [graphData?.tech?.name, selectedConceptId])
+
+  // Restore topic from URL on initial mount / browser refresh
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const initialTopic = params.get('topic')
+    if (initialTopic && !graphData) {
+      handleSelectQuery(initialTopic)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const handleBackToSearch = () => {
+    if (graphAbortRef.current) {
+      graphAbortRef.current.abort()
+      graphAbortRef.current = null
+    }
+    const url = new URL(window.location.href)
+    url.searchParams.delete('topic')
+    url.searchParams.delete('concept')
+    window.history.replaceState({}, '', url.toString())
     behaviorTracker.track('back_to_search', { topic: prevTopicRef.current || graphData?.tech?.name || undefined })
     setGraphData(null)
     setSelectedConceptId(null)
@@ -201,7 +268,7 @@ function HomePage({ theme, setTheme }) {
                   What do you want to <em>learn</em>?
                 </h1>
                 <p className="hero-text">
-                  Search any programming language or technology to explore a complete visual learning roadmap with theory, videos, quizzes, and code challenges.
+                  Search any programming language, web stack, or Computer Science subject (CN, DBMS, OS, OOP, TOC, Compiler Design, Blockchain) to explore a domain-aware learning roadmap.
                 </p>
               </div>
 
@@ -209,11 +276,15 @@ function HomePage({ theme, setTheme }) {
               <TechSearchDropdown
                 onSelectTopic={handleSelectQuery}
                 selectedTopicId={selectedConceptId}
+                mode={learningMode}
+                onModeChange={setLearningMode}
+                scope={learningScope}
+                onScopeChange={setLearningScope}
               />
 
               {/* Quick-Pick Popular Skills */}
               <div className="popular-skills-wrapper">
-                <span className="popular-skills-label">Popular Skills:</span>
+                <span className="popular-skills-label">Popular Skills &amp; Core CS Subjects:</span>
                 <div className="popular-skills-chips">
                   {availableTechs.map((tech) => (
                     <button
@@ -224,6 +295,17 @@ function HomePage({ theme, setTheme }) {
                     >
                       <span className="chip-icon">{tech.icon}</span>
                       <span className="chip-name">{tech.name}</span>
+                    </button>
+                  ))}
+                  {coreSubjects.map((subj) => (
+                    <button
+                      key={subj.id}
+                      type="button"
+                      className="popular-skill-chip-btn"
+                      onClick={() => { behaviorTracker.track('search', { topic: subj.id, value: { query: subj.id, source: 'chip' } }); handleSelectQuery(subj.id) }}
+                    >
+                      <span className="chip-icon">{subj.icon}</span>
+                      <span className="chip-name">{subj.name}</span>
                     </button>
                   ))}
                 </div>
@@ -318,6 +400,18 @@ function HomePage({ theme, setTheme }) {
                   <h2 className="sidebar-roadmap-heading">
                     {graphData?.tech?.name || 'Technology'} Learning Roadmap
                   </h2>
+                  {graphData?.tech?.categoryLabel && (
+                    <div className="sidebar-category-badges" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.5rem' }}>
+                      <span className="graph-tag-badge" style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem' }}>
+                        {graphData.tech.categoryLabel}
+                      </span>
+                      {graphData.tech.mode === 'academic' && (
+                        <span className="graph-tag-badge" style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem', opacity: 0.9 }}>
+                          Academic • {graphData.tech.scope || 'subject'}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="sidebar-metrics-pill">
                     <span className="metrics-badge-item">
                       <strong>{graphData?.conceptNodes?.length || 0}</strong> Concepts

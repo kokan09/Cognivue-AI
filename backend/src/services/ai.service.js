@@ -1,233 +1,176 @@
 import { ChatOllama } from "@langchain/ollama";
-import {
-  SystemMessage,
-  HumanMessage,
-} from "@langchain/core/messages";
+import { SystemMessage, HumanMessage } from "@langchain/core/messages";
 import { z } from "zod";
+import { classifyTopic } from "./ai/topicClassifier.js";
+import { buildGraphPrompt, buildModuleGroupPrompt, buildSingleModulePrompt } from "./ai/promptTemplates.js";
+import { repairAndValidateGraph } from "./ai/graphValidator.js";
 
-const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
+const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.1:8b";
 
 const ollamaModel = new ChatOllama({
   model: ollamaModelName,
-  temperature: 0,
+  temperature: 0.1,
   maxRetries: 2,
-  keepAlive: "10m",
+  keepAlive: "30m",
+  numCtx: 4096,
+  numPredict: 2048,
 });
 
 const ollamaModuleModel = new ChatOllama({
   model: ollamaModelName,
-  temperature: 0,
+  temperature: 0.1,
   maxRetries: 1,
-  keepAlive: "10m",
+  keepAlive: "30m",
   format: "json",
-  numPredict: 4096,
+  numCtx: 4096,
+  numPredict: 1400,
 });
+
+const singleModuleModels = {
+  concepts: new ChatOllama({
+    model: ollamaModelName,
+    temperature: 0.1,
+    maxRetries: 1,
+    keepAlive: "30m",
+    format: "json",
+    numCtx: 3072,
+    numPredict: 1000,
+  }),
+  mcq: new ChatOllama({
+    model: ollamaModelName,
+    temperature: 0.1,
+    maxRetries: 1,
+    keepAlive: "30m",
+    format: "json",
+    numCtx: 2048,
+    numPredict: 850,
+  }),
+  test: new ChatOllama({
+    model: ollamaModelName,
+    temperature: 0.1,
+    maxRetries: 1,
+    keepAlive: "30m",
+    format: "json",
+    numCtx: 2048,
+    numPredict: 750,
+  }),
+  project: new ChatOllama({
+    model: ollamaModelName,
+    temperature: 0.1,
+    maxRetries: 1,
+    keepAlive: "30m",
+    format: "json",
+    numCtx: 2048,
+    numPredict: 550,
+  }),
+};
 
 const graphSchema = z.object({
-    rootTopic: z.string(),
-
-    nodes: z.array(
-        z.object({
-          id: z.string(),
-          title: z.string(),
-          description: z.string(),
-          level: z.number().int().min(0),
-          parentId: z.string().nullable(),
-          prerequisites: z.array(z.string()),
-        })
-    ),
-
-    edges: z.array(
-        z.object({
-            from: z.string(),
-            to: z.string(),
-            relationship: z.literal("prerequisite"),
-        })
-    ),
+  rootTopic: z.string(),
+  nodes: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      description: z.string(),
+      level: z.number().int().min(0),
+      parentId: z.string().nullable(),
+      prerequisites: z.array(z.string()),
+    })
+  ),
+  edges: z.array(
+    z.object({
+      from: z.string(),
+      to: z.string(),
+      relationship: z.literal("prerequisite"),
+    })
+  ),
 });
 
-function validateKnowledgeGraph(graph) {
-  const rootNodes = graph.nodes.filter(
-    (node) => node.parentId === null
-  );
-
-  // Exactly one root node
-  if (rootNodes.length !== 1) {
-    throw new Error(
-      `Expected exactly one root node. Found: ${rootNodes.length}`
-    );
-  }
-
-  const root = rootNodes[0];
-
-  // Validate root configuration
-  // if (
-  //   root.level !== 0 ||
-  //   root.prerequisites.length !== 0
-  // ) {
-  //   throw new Error("Invalid root node configuration");
-  // }
-
-  // Validate root title
-  if (
-    root.title.trim().toLowerCase() !==
-    graph.rootTopic.trim().toLowerCase()
-  ) {
-    throw new Error(
-      `Root title mismatch: ${root.title} !== ${graph.rootTopic}`
-    );
-  }
-
-  // Check unique node IDs
-  const nodeIds = new Set(graph.nodes.map((node) => node.id));
-
-  if (nodeIds.size !== graph.nodes.length) {
-    throw new Error("Duplicate node IDs detected");
-  }
-
-  // Validate parent and prerequisite references
-  for (const node of graph.nodes) {
-    if (node.id !== root.id && node.parentId === null) {
-      throw new Error(`Node ${node.id} has an invalid parent`);
-    }
-
-    if (node.parentId !== null && !nodeIds.has(node.parentId)) {
-      throw new Error(`Invalid parentId in node ${node.id}`);
-    }
-
-    for (const prerequisite of node.prerequisites) {
-      if (!nodeIds.has(prerequisite)) {
-        throw new Error(
-          `Invalid prerequisite ${prerequisite} in node ${node.id}`
-        );
-      }
-    }
-  }
-
-  // Validate edges
-  for (const edge of graph.edges) {
-    if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) {
-      throw new Error("Edge references a non-existing node");
-    }
-
-    if (edge.from === edge.to) {
-      throw new Error("Self-referencing edge detected");
-    }
-  }
-
-  return graph;
-}
-
-export async function generateNodes(topic) {
-    try {
-      const structuredModel = ollamaModel.withStructuredOutput(graphSchema);
-
-      const graph = await structuredModel.invoke([
-        new SystemMessage(`
-          You are an expert curriculum designer and knowledge graph generator.
-
-          Your task is to generate a COMPLETE 3-tier learning roadmap for the given topic.
-
-          OUTPUT REQUIREMENTS:
-
-          1. Create exactly ONE root node representing the main topic (level 0, parentId null).
-          2. Create 4 to 6 CORE CONCEPT nodes directly under the root node (level 1, parentId = root.id).
-          3. Under EVERY SINGLE level 1 core concept node, create 2 to 4 SUB-CONCEPT nodes (level 2, parentId = that level 1 node's id).
-          4. Do NOT leave any level 1 core concept node without children (sub-concepts).
-          5. Total nodes should be roughly 13 to 24 nodes. Never return an empty nodes array.
-
-          ROOT NODE:
-          - id: short unique slug (e.g. "root")
-          - title must match the requested topic.
-          - level must be 0.
-          - parentId must be null.
-          - prerequisites must be an empty array.
-
-          LEVEL 1 CORE CONCEPT NODES:
-          - Unique id, meaningful title, concise 1-2 sentence description.
-          - level must be 1.
-          - parentId must equal the EXACT id of the root node.
-
-          LEVEL 2 SUB-CONCEPT NODES:
-          - Unique id, specific focused title, concise 1-2 sentence description.
-          - level must be 2.
-          - parentId must equal the EXACT id of its parent level 1 node.
-          - Every level 1 node MUST have at least 2 level 2 children.
-
-          LEARNING STRUCTURE:
-          - Start with beginner concepts, progress through intermediate, finish with advanced.
-          - Identify meaningful prerequisites referencing existing node IDs.
-          - Avoid circular dependencies and unrelated topics.
-
-          DESCRIPTION RULES:
-          - Keep descriptions between 1-3 sentences.
-          - Explain what the learner will understand.
-          - Avoid unnecessary quotation marks.
-
-          Generate a complete, logically connected 3-tier learning graph.
-        `),
-
-        new HumanMessage(`
-          Generate a learning graph for the following topic:
-
-          ${topic}
-        `),
-      ]);
-
-      return graph;
-
-    } catch (error) {
-      console.error("Knowledge Graph Generation Error:", error);
-
-      throw new Error("Failed to generate a valid knowledge graph", {
-        cause: error,
-      });
-    }
-
-
-  // const content = Array.isArray(resp.content)
-  //   ? resp.content
-  //       .map((block) => (typeof block === "string" ? block : block.text ?? ""))
-  //       .join("")
-  //   : resp.content;
-
-  // const json = content
-  //   .replace(/^```(?:json)?\s*/i, "")
-  //   .replace(/\s*```$/, "")
-  //   .trim();
-
-
-
-  // let graph;
-  // console.log(json);
-  
-
-  // try {
-  //   graph = JSON.parse(json);
-  // } catch (error) {
-  //   throw new Error("Ollama returned invalid knowledge graph JSON", {
-  //     cause: error,
-  //   });
-  // }
-
-  // if (
-  //   !graph ||
-  //   typeof graph !== "object" ||
-  //   typeof graph.rootTopic !== "string" ||
-  //   !Array.isArray(graph.nodes) ||
-  //   !Array.isArray(graph.edges)
-  // ) {
-  //   throw new Error("Ollama returned an invalid knowledge graph structure");
-  // }
-
-  // return graph;
-}
 const mcqDifficultySchema = z
   .enum(["easy", "medium", "hard"])
   .optional()
   .default("medium");
 
-function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
+/**
+ * Generates a domain-aware, validated 3-tier Knowledge Graph for any CS/Engineering topic.
+ * Includes classification, domain-adaptive prompting, structural repair, and controlled retry.
+ */
+export async function generateNodes(topic, options = {}) {
+  const { mode = "general", scope = "subject" } = options;
+  const classification =
+    options.classification || (await classifyTopic(topic, { mode, scope }));
+
+  const structuredModel = ollamaModel.withStructuredOutput(graphSchema);
+  let lastErrors = [];
+  let bestCandidate = null;
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const { systemPrompt, humanPrompt } = buildGraphPrompt(
+        topic,
+        classification,
+        {
+          mode,
+          scope,
+          retryErrors: attempt > 1 ? lastErrors : [],
+        }
+      );
+
+      const rawGraph = await structuredModel.invoke([
+        new SystemMessage(systemPrompt),
+        new HumanMessage(humanPrompt),
+      ]);
+
+      const { valid, graph, errors } = repairAndValidateGraph(rawGraph, topic);
+      if (graph) {
+        bestCandidate = graph;
+      }
+
+      if (valid && graph) {
+        return {
+          ...graph,
+          classification,
+        };
+      }
+
+      lastErrors = errors;
+      console.warn(
+        `Knowledge graph validation attempt ${attempt} failed for "${topic}":`,
+        errors
+      );
+    } catch (error) {
+      console.error(`Knowledge Graph Generation Error (attempt ${attempt}):`, error);
+      lastErrors = [error?.message || "Model failed to produce structured output"];
+    }
+  }
+
+  // If repaired candidate has at least a valid root + >= 3 Level 1 nodes and >= 4 Level 2 sub-concepts, accept cleanly
+  if (
+    bestCandidate &&
+    Array.isArray(bestCandidate.nodes) &&
+    bestCandidate.nodes.filter((n) => n.level === 1).length >= 3 &&
+    bestCandidate.nodes.filter((n) => n.level === 2).length >= 4
+  ) {
+    return {
+      ...bestCandidate,
+      classification,
+    };
+  }
+
+  const err = new Error(
+    `Failed to generate a valid knowledge graph for "${topic}": ${lastErrors.join("; ")}`
+  );
+  err.statusCode = 502;
+  throw err;
+}
+
+function normalizeStringArray(arr) {
+  return Array.isArray(arr)
+    ? arr.filter((item) => typeof item === "string" && item.trim()).map((s) => s.trim())
+    : [];
+}
+
+function normalizeGeneratedModules(rawModules, topic, nodeTitle, classification) {
   const byType = new Map();
   for (const mod of rawModules) {
     if (!mod || typeof mod !== "object" || !mod.type) continue;
@@ -235,10 +178,19 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
     byType.set(typeKey, mod);
   }
 
+  const isCodeHeavy = Boolean(classification?.isCodeHeavy);
   const expectedTypes = ["concepts", "video", "mcq", "test", "project"];
+
   return expectedTypes.map((type) => {
-    const mod = byType.get(type) || { type, title: `${nodeTitle} ${type}`, description: "", content: {} };
-    const content = mod.content && typeof mod.content === "object" ? { ...mod.content } : {};
+    const mod =
+      byType.get(type) || {
+        type,
+        title: `${nodeTitle} ${type}`,
+        description: "",
+        content: {},
+      };
+    const content =
+      mod.content && typeof mod.content === "object" ? { ...mod.content } : {};
 
     if (type === "concepts") {
       const overview =
@@ -247,19 +199,27 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
         (typeof content.summary === "string" && content.summary.trim()) ||
         (typeof mod.description === "string" && mod.description.trim()) ||
         "";
-      const keyPoints = Array.isArray(content.keyPoints)
-        ? content.keyPoints.filter((p) => typeof p === "string" && p.trim())
-        : Array.isArray(content.bulletPoints)
-          ? content.bulletPoints.filter((p) => typeof p === "string" && p.trim())
-          : [];
+      const simpleExplanation =
+        typeof content.simpleExplanation === "string" ? content.simpleExplanation.trim() : "";
+      const keyPoints = normalizeStringArray(
+        Array.isArray(content.keyPoints) ? content.keyPoints : content.bulletPoints
+      );
       const detailedSections = Array.isArray(content.detailedSections)
         ? content.detailedSections.filter(
             (s) => s && typeof s.heading === "string" && typeof s.body === "string"
           )
         : [];
-      const commonPitfalls = Array.isArray(content.commonPitfalls)
-        ? content.commonPitfalls.filter((p) => typeof p === "string" && p.trim())
+      const realWorldExamples = normalizeStringArray(content.realWorldExamples);
+      const technicalExamples = normalizeStringArray(content.technicalExamples);
+      const terminology = Array.isArray(content.terminology)
+        ? content.terminology.filter(
+            (t) => t && typeof t.term === "string" && typeof t.definition === "string"
+          )
         : [];
+      const commonPitfalls = normalizeStringArray(content.commonPitfalls);
+      const diagram = typeof content.diagram === "string" ? content.diagram.trim() : "";
+      const mathExample =
+        typeof content.mathExample === "string" ? content.mathExample.trim() : "";
       const codeSnippet =
         (typeof content.codeSnippet === "string" && content.codeSnippet) ||
         (typeof content.code === "string" && content.code) ||
@@ -273,10 +233,36 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
         content: {
           ...content,
           overview,
+          simpleExplanation,
           keyPoints,
           detailedSections,
+          realWorldExamples,
+          technicalExamples,
+          terminology,
           commonPitfalls,
+          diagram,
+          mathExample,
           codeSnippet,
+        },
+      };
+    }
+
+    if (type === "video") {
+      const searchQueries = normalizeStringArray(content.searchQueries);
+      if (searchQueries.length === 0) {
+        searchQueries.push(`${topic} ${nodeTitle} explained`);
+      }
+      return {
+        ...mod,
+        type: "video",
+        title: mod.title || `${nodeTitle} — Video Masterclass`,
+        content: {
+          ...content,
+          videoTitle: content.videoTitle || `${nodeTitle} (${topic})`,
+          videoUrl: "",
+          searchQueries,
+          duration: content.duration || "12 mins",
+          keyTakeaways: normalizeStringArray(content.keyTakeaways),
         },
       };
     }
@@ -288,7 +274,9 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
         .filter((q) => q && typeof q === "object" && typeof q.question === "string")
         .map((question, idx) => {
           let qid =
-            question.id !== undefined && question.id !== null && String(question.id).trim()
+            question.id !== undefined &&
+            question.id !== null &&
+            String(question.id).trim()
               ? String(question.id).trim()
               : `q${idx + 1}`;
           if (usedIds.has(qid)) qid = `q${idx + 1}`;
@@ -301,7 +289,8 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
             correctIndex: Number.isInteger(Number(question.correctIndex))
               ? Number(question.correctIndex)
               : 0,
-            explanation: typeof question.explanation === "string" ? question.explanation : "",
+            explanation:
+              typeof question.explanation === "string" ? question.explanation : "",
             difficulty: parsedDifficulty.success ? parsedDifficulty.data : "medium",
           };
         });
@@ -314,17 +303,20 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
     }
 
     if (type === "test") {
+      const defaultChallengeType = isCodeHeavy
+        ? "Syntax & Debugging Challenge"
+        : `${topic} Problem-Solving Challenge`;
       return {
         ...mod,
         type: "test",
-        title: mod.title || `${nodeTitle} — Syntax & Debugging Challenge`,
+        title: mod.title || `${nodeTitle} — ${defaultChallengeType}`,
         content: {
           ...content,
-          challengeType: content.challengeType || "Syntax & Debugging Challenge",
+          challengeType: content.challengeType || defaultChallengeType,
           instruction:
             content.instruction ||
             content.prompt ||
-            `Inspect and fix the ${nodeTitle} code snippet below, then answer the verification question.`,
+            `Inspect and resolve the ${nodeTitle} problem below, then answer the verification question.`,
           buggyCode:
             (typeof content.buggyCode === "string" && content.buggyCode) ||
             (typeof content.starterCode === "string" && content.starterCode) ||
@@ -333,9 +325,11 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
             (typeof content.correctSolution === "string" && content.correctSolution) ||
             (typeof content.solution === "string" && content.solution) ||
             "",
-          hints: Array.isArray(content.hints) ? content.hints : [],
+          hints: normalizeStringArray(content.hints),
           quizPrompt: content.quizPrompt || "",
-          quizOptions: Array.isArray(content.quizOptions) ? content.quizOptions.slice(0, 4) : [],
+          quizOptions: Array.isArray(content.quizOptions)
+            ? content.quizOptions.slice(0, 4)
+            : [],
           correctOptionIndex: Number.isInteger(Number(content.correctOptionIndex))
             ? Number(content.correctOptionIndex)
             : 0,
@@ -345,24 +339,36 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
     }
 
     if (type === "project") {
-      const requirements = Array.isArray(content.requirements)
-        ? content.requirements.filter((r) => typeof r === "string" && r.trim())
-        : Array.isArray(content.steps)
-          ? content.steps.filter((r) => typeof r === "string" && r.trim())
-          : Array.isArray(content.milestones)
-            ? content.milestones.filter((r) => typeof r === "string" && r.trim())
-            : [];
+      const requirements = normalizeStringArray(
+        Array.isArray(content.requirements)
+          ? content.requirements
+          : Array.isArray(content.steps)
+            ? content.steps
+            : content.milestones
+      );
+      const activityType =
+        content.activityType === "coding" || content.activityType === "academic"
+          ? content.activityType
+          : isCodeHeavy
+            ? "coding"
+            : "academic";
+
       return {
         ...mod,
         type: "project",
-        title: mod.title || `${nodeTitle} — Practical Mini-Project`,
+        title:
+          mod.title ||
+          (activityType === "coding"
+            ? `${nodeTitle} — Practical Mini-Project`
+            : `${nodeTitle} — Applied Lab & Design Task`),
         content: {
           ...content,
+          activityType,
           taskGoal:
             (typeof content.taskGoal === "string" && content.taskGoal.trim()) ||
             (typeof content.goal === "string" && content.goal.trim()) ||
             (typeof content.objective === "string" && content.objective.trim()) ||
-            `Build a small ${topic} project demonstrating ${nodeTitle}.`,
+            `Apply ${nodeTitle} concepts in a practical ${topic} exercise.`,
           requirements,
         },
       };
@@ -372,65 +378,219 @@ function normalizeGeneratedModules(rawModules, topic, nodeTitle) {
   });
 }
 
-export async function generateNodeModules(topic, nodeTitle) {
-  const resp = await ollamaModuleModel.invoke([
-    new SystemMessage(`Generate thorough, accurate learning materials. Return ONE JSON object with a "modules" array containing EXACTLY these 5 module types: concepts, video, mcq, test, project. Every module has type, title, description, content.
+async function invokeModuleGroup(group, topic, nodeTitle, classification, options) {
+  const { systemPrompt, humanPrompt } = buildModuleGroupPrompt(
+    group,
+    topic,
+    nodeTitle,
+    classification,
+    options
+  );
 
-Content fields (do NOT rename keys):
-- concepts:
-  - overview (3-4 comprehensive paragraphs explaining what it is, how it works internally, why it matters, and real-world use cases so a learner understands completely)
-  - detailedSections (array of 3 objects with heading, body — each body 2-3 detailed sentences covering core mechanics, practical patterns, and edge cases)
-  - keyPoints (6 clear, specific takeaway strings)
-  - commonPitfalls (3 common mistakes and how to avoid them)
-  - codeSnippet (a complete, well-commented runnable code example demonstrating the concept)
-- video: videoTitle, videoUrl (empty string), duration, keyTakeaways (3 strings)
-- mcq: questions (EXACTLY 5 objects with unique id "q1".."q5", question, options (4 strings), correctIndex (zero-based number 0-3), explanation, difficulty ("easy", "medium", or "hard"))
-- test: challengeType, instruction, buggyCode (short realistic snippet with 1-2 clear bugs), correctSolution (the exact fixed code snippet), hints (3 helpful strings), quizPrompt, quizOptions (4 strings), correctOptionIndex (zero-based number 0-3), quizExplanation
-- project: taskGoal (detailed practical goal), requirements (4 concrete actionable milestone strings to implement and push to GitHub)
+  const model = singleModuleModels[normalizedType] || ollamaModuleModel;
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const resp = await model.invoke([
+        new SystemMessage(systemPrompt),
+        new HumanMessage(humanPrompt),
+      ]);
+      const text = Array.isArray(resp.content)
+        ? resp.content
+            .map((block) => (typeof block === "string" ? block : block.text ?? ""))
+            .join("")
+        : resp.content;
+      const json = String(text)
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/, "")
+        .trim();
+      const parsed = JSON.parse(json);
+      if (!Array.isArray(parsed?.modules) || parsed.modules.length === 0) {
+        throw new Error(`Module group "${group}" returned empty modules`);
+      }
+      return parsed.modules;
+    } catch (err) {
+      lastError = err;
+      console.warn(`Module group "${group}" attempt ${attempt} failed for "${nodeTitle}":`, err?.message);
+    }
+  }
+  throw lastError || new Error(`Module group "${group}" failed`);
+}
 
-Ensure all JSON strings are correctly escaped. Do not include markdown fences or text outside the JSON. Never invent a video URL.`),
-    new HumanMessage(`Topic: ${topic}\nNode: ${nodeTitle}`),
+export async function generateNodeModules(topic, nodeTitle, options = {}) {
+  const { mode = "general", scope = "subject" } = options;
+  const classification =
+    options.classification || (await classifyTopic(topic, { mode, scope }));
+
+  const groups = ["theory_video", "mcq", "test_project"];
+  // Process groups sequentially with per-group fault isolation so local Ollama never drops connections
+  // while ensuring one failed group never blocks the remaining modules.
+  const settled = [];
+  for (const group of groups) {
+    try {
+      const mods = await invokeModuleGroup(group, topic, nodeTitle, classification, { mode, scope });
+      settled.push({ status: "fulfilled", value: mods });
+    } catch (err) {
+      settled.push({ status: "rejected", reason: err });
+    }
+  }
+
+  const collected = [];
+  const failedGroups = [];
+
+  settled.forEach((outcome, idx) => {
+    if (outcome.status === "fulfilled") {
+      collected.push(...outcome.value);
+    } else {
+      failedGroups.push(groups[idx]);
+    }
+  });
+
+  if (collected.length === 0) {
+    throw new Error("Ollama failed to generate learning modules for all groups", {
+      cause: settled[0]?.reason,
+    });
+  }
+
+  const normalized = normalizeGeneratedModules(
+    collected,
+    topic,
+    nodeTitle,
+    classification
+  );
+
+  // Attach non-fatal partial failure metadata so callers know if a module group used fallback
+  if (failedGroups.length > 0) {
+    normalized._partialFailures = failedGroups;
+  }
+
+  return normalized;
+}
+
+/**
+ * Generates a single learning module independently ("concepts" | "mcq" | "test" | "project").
+ * Used for instant progressive loading so M01 Theory never waits for MCQs/Syntax/Project.
+ */
+export async function generateSingleModule(topic, nodeTitle, moduleType, options = {}) {
+  const { mode = "general", scope = "subject" } = options;
+  const normalizedType = String(moduleType || "").trim().toLowerCase();
+  if (!["concepts", "mcq", "test", "project"].includes(normalizedType)) {
+    const err = new Error(`Unsupported single moduleType: ${moduleType}`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const classification =
+    options.classification || (await classifyTopic(topic, { mode, scope }));
+
+  const { systemPrompt, humanPrompt } = buildSingleModulePrompt(
+    normalizedType,
+    topic,
+    nodeTitle,
+    classification,
+    { mode, scope }
+  );
+
+  const model = singleModuleModels[normalizedType] || ollamaModuleModel;
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const resp = await model.invoke([
+        new SystemMessage(systemPrompt),
+        new HumanMessage(humanPrompt),
+      ]);
+      const text = Array.isArray(resp.content)
+        ? resp.content
+            .map((block) => (typeof block === "string" ? block : block.text ?? ""))
+            .join("")
+        : resp.content;
+      const json = String(text)
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/, "")
+        .trim();
+      const parsed = JSON.parse(json);
+      const rawMod = parsed?.module || (Array.isArray(parsed?.modules) ? parsed.modules[0] : parsed);
+      if (!rawMod || typeof rawMod !== "object" || !rawMod.content) {
+        throw new Error(`Invalid module JSON for type "${normalizedType}"`);
+      }
+      rawMod.type = normalizedType;
+
+      const normalizedList = normalizeGeneratedModules(
+        [rawMod],
+        topic,
+        nodeTitle,
+        classification
+      );
+      return normalizedList.find((m) => m.type === normalizedType);
+    } catch (err) {
+      lastError = err;
+      console.warn(
+        `Single module "${normalizedType}" attempt ${attempt} failed for "${nodeTitle}":`,
+        err?.message
+      );
+    }
+  }
+
+  throw new Error(`Failed to generate ${normalizedType} module`, {
+    cause: lastError,
+  });
+}
+
+const expansionSchema = z.object({
+  newNodes: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      description: z.string(),
+      level: z.number().int().min(1).max(2),
+      parentId: z.string(),
+      difficulty: z.enum(["beginner", "intermediate", "advanced"]).optional(),
+      category: z.string().optional(),
+      learningObjectives: z.array(z.string()).optional(),
+      prerequisites: z.array(z.string()).optional(),
+    })
+  ),
+  newEdges: z
+    .array(
+      z.object({
+        from: z.string(),
+        to: z.string(),
+        relationship: z.enum([
+          "prerequisite",
+          "PREREQUISITE_OF",
+          "PART_OF",
+          "RELATED_TO",
+          "EXPLAINS",
+          "DEPENDS_ON",
+          "EXAMPLE_OF",
+        ]),
+      })
+    )
+    .optional(),
+});
+
+/**
+ * Discovers genuinely new, semantically unique concepts missing from an existing graph.
+ */
+export async function discoverAdditionalConcepts(topic, existingNodes = [], classification = null) {
+  const existingTitles = existingNodes.map((n) => `${n.id}: "${n.title}" (L${n.level})`).join(", ");
+  const structured = ollamaModel.withStructuredOutput(expansionSchema);
+  const result = await structured.invoke([
+    new SystemMessage(`You are an expert Computer Science curriculum architect expanding an existing knowledge graph for "${topic}".
+Existing nodes (DO NOT duplicate or rephrase these concepts):
+${existingTitles}
+
+Identify 2 to 6 genuinely NEW, important, semantically distinct concepts missing from the existing graph.
+- Use short kebab-case unique IDs.
+- Set parentId to the exact ID of an existing node (or root for level 1).
+- Assign difficulty ("beginner"|"intermediate"|"advanced"), category, and 1-2 learningObjectives.
+- Include meaningful newEdges using relationship types: "PREREQUISITE_OF", "PART_OF", "RELATED_TO", "EXPLAINS", "DEPENDS_ON", "EXAMPLE_OF".
+- Do NOT repeat concepts like "ACID Properties" vs "Properties of ACID".`),
+    new HumanMessage(`Expand the knowledge graph for "${topic}" (${classification?.categoryLabel || "Computer Science"}) with important missing concepts.`),
   ]);
 
-  const text = Array.isArray(resp.content)
-    ? resp.content
-        .map((block) => (typeof block === "string" ? block : block.text ?? ""))
-        .join("")
-    : resp.content;
-
-  const json = text
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-
-  let result;
-
-  try {
-    result = JSON.parse(json);
-  } catch (error) {
-    throw new Error("Ollama returned invalid module JSON", { cause: error });
-  }
-
-  const expectedTypes = [
-    "concepts",
-    "video",
-    "mcq",
-    "test",
-    "project",
-  ];
-
-  if (
-    !Array.isArray(result.modules) ||
-    !expectedTypes.every((type) =>
-      result.modules.some((module) => String(module?.type || "").toLowerCase() === type)
-    )
-  ) {
-    throw new Error("Ollama returned an invalid set of modules");
-  }
-
-  return normalizeGeneratedModules(result.modules, topic, nodeTitle);
+  return {
+    newNodes: Array.isArray(result?.newNodes) ? result.newNodes : [],
+    newEdges: Array.isArray(result?.newEdges) ? result.newEdges : [],
+  };
 }
-// Example
-// const graph = await generateNodes("JavaScript");
-
-// console.log(graph);
