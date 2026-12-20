@@ -5,15 +5,27 @@ import { classifyTopic } from "./ai/topicClassifier.js";
 import { buildGraphPrompt, buildModuleGroupPrompt, buildSingleModulePrompt } from "./ai/promptTemplates.js";
 import { repairAndValidateGraph } from "./ai/graphValidator.js";
 
-const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.1:8b";
+const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
 
 const ollamaModel = new ChatOllama({
   model: ollamaModelName,
   temperature: 0.1,
-  maxRetries: 2,
+  maxRetries: 1,
   keepAlive: "30m",
   numCtx: 4096,
-  numPredict: 2048,
+  numPredict: 3072,
+  repeatPenalty: 1.1,
+});
+
+const ollamaGraphJsonModel = new ChatOllama({
+  model: ollamaModelName,
+  temperature: 0.1,
+  maxRetries: 1,
+  keepAlive: "30m",
+  format: "json",
+  numCtx: 4096,
+  numPredict: 3072,
+  repeatPenalty: 1.1,
 });
 
 const ollamaModuleModel = new ChatOllama({
@@ -61,7 +73,8 @@ const singleModuleModels = {
     keepAlive: "30m",
     format: "json",
     numCtx: 2048,
-    numPredict: 550,
+    numPredict: 800,
+    repeatPenalty: 1.1,
   }),
 };
 
@@ -91,6 +104,119 @@ const mcqDifficultySchema = z
   .optional()
   .default("medium");
 
+function extractTextContent(resp) {
+  return Array.isArray(resp?.content)
+    ? resp.content
+        .map((block) => (typeof block === "string" ? block : block.text ?? ""))
+        .join("")
+    : String(resp?.content ?? "");
+}
+
+function unwrapGraphPayload(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  if (Array.isArray(parsed.nodes)) return parsed;
+  for (const key of ["graph", "knowledgeGraph", "data", "result", "properties"]) {
+    if (parsed[key] && typeof parsed[key] === "object" && Array.isArray(parsed[key].nodes)) {
+      return parsed[key];
+    }
+  }
+  return null;
+}
+
+function parseGraphJsonResilient(rawText, topic) {
+  const cleaned = String(rawText || "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  // 1. Direct JSON parse
+  try {
+    const direct = unwrapGraphPayload(JSON.parse(cleaned));
+    if (direct) return direct;
+  } catch {
+    // Fall through to recovery
+  }
+
+  // 2. Outermost {...} block
+  const startIdx = cleaned.indexOf("{");
+  const endIdx = cleaned.lastIndexOf("}");
+  if (startIdx >= 0 && endIdx > startIdx) {
+    try {
+      const sliced = unwrapGraphPayload(JSON.parse(cleaned.slice(startIdx, endIdx + 1)));
+      if (sliced) return sliced;
+    } catch {
+      // Fall through to truncated-array recovery
+    }
+  }
+
+  // 3. Recover complete node objects if Ollama truncated the closing brackets
+  const nodesMarker = cleaned.indexOf('"nodes"');
+  if (nodesMarker >= 0) {
+    const arrStart = cleaned.indexOf("[", nodesMarker);
+    if (arrStart >= 0) {
+      const slice = cleaned.slice(arrStart + 1);
+      const recoveredNodes = [];
+      let depth = 0;
+      let objStart = -1;
+      let inStr = false;
+      let escaped = false;
+      for (let i = 0; i < slice.length; i += 1) {
+        const ch = slice[i];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\" && inStr) {
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (inStr) continue;
+        if (ch === "{") {
+          if (depth === 0) objStart = i;
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0 && objStart >= 0) {
+            try {
+              const obj = JSON.parse(slice.slice(objStart, i + 1));
+              if (obj && typeof obj.title === "string" && obj.title.trim()) {
+                recoveredNodes.push(obj);
+              }
+            } catch {
+              // Skip malformed partial node
+            }
+            objStart = -1;
+          }
+        }
+      }
+      if (recoveredNodes.length >= 4) {
+        return { rootTopic: topic, nodes: recoveredNodes, edges: [] };
+      }
+    }
+  }
+
+  return null;
+}
+
+const GRAPH_JSON_FORMAT_INSTRUCTIONS = `
+Return ONLY a single valid JSON object matching this exact shape (no markdown, no extra text):
+{
+  "rootTopic": "<exact requested topic>",
+  "nodes": [
+    { "id": "root", "title": "<exact requested topic>", "description": "<1 short sentence>", "level": 0, "parentId": null, "prerequisites": [] },
+    { "id": "slug-1", "title": "<Level 1 Concept>", "description": "<1 short sentence>", "level": 1, "parentId": "root", "prerequisites": [] },
+    { "id": "slug-1a", "title": "<Level 2 Sub-concept>", "description": "<1 short sentence>", "level": 2, "parentId": "slug-1", "prerequisites": [] }
+  ],
+  "edges": [
+    { "from": "slug-1a", "to": "slug-1b", "relationship": "prerequisite" }
+  ]
+}
+Keep total nodes between 15 and 22. Include 5 to 6 level-1 nodes and 2 to 3 level-2 nodes under EACH level-1 node.`;
+
 /**
  * Generates a domain-aware, validated 3-tier Knowledge Graph for any CS/Engineering topic.
  * Includes classification, domain-adaptive prompting, structural repair, and controlled retry.
@@ -100,9 +226,16 @@ export async function generateNodes(topic, options = {}) {
   const classification =
     options.classification || (await classifyTopic(topic, { mode, scope }));
 
-  const structuredModel = ollamaModel.withStructuredOutput(graphSchema);
   let lastErrors = [];
   let bestCandidate = null;
+  let bestScore = -1;
+
+  const scoreCandidate = (graph) => {
+    if (!graph || !Array.isArray(graph.nodes)) return -1;
+    const l1 = graph.nodes.filter((n) => n.level === 1).length;
+    const l2 = graph.nodes.filter((n) => n.level === 2).length;
+    return l1 * 3 + Math.min(l2, 20);
+  };
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
@@ -116,14 +249,44 @@ export async function generateNodes(topic, options = {}) {
         }
       );
 
-      const rawGraph = await structuredModel.invoke([
-        new SystemMessage(systemPrompt),
-        new HumanMessage(humanPrompt),
-      ]);
+      let rawGraph;
+      if (attempt === 1) {
+        // Prefer direct JSON mode for reliable parsing with local Ollama models (e.g. llama3.2)
+        const resp = await ollamaGraphJsonModel.invoke([
+          new SystemMessage(`${systemPrompt}\n${GRAPH_JSON_FORMAT_INSTRUCTIONS}`),
+          new HumanMessage(humanPrompt),
+        ]);
+        rawGraph = parseGraphJsonResilient(extractTextContent(resp), topic);
+      } else {
+        // Second attempt: LangChain structured output fallback
+        try {
+          const structuredModel = ollamaModel.withStructuredOutput(graphSchema);
+          rawGraph = unwrapGraphPayload(
+            await structuredModel.invoke([
+              new SystemMessage(systemPrompt),
+              new HumanMessage(humanPrompt),
+            ])
+          );
+        } catch (structErr) {
+          const errText = structErr?.message || "";
+          const resp = await ollamaGraphJsonModel.invoke([
+            new SystemMessage(`${systemPrompt}\n${GRAPH_JSON_FORMAT_INSTRUCTIONS}`),
+            new HumanMessage(humanPrompt),
+          ]);
+          rawGraph = parseGraphJsonResilient(extractTextContent(resp), topic);
+          if (!rawGraph && errText) {
+            throw structErr;
+          }
+        }
+      }
 
       const { valid, graph, errors } = repairAndValidateGraph(rawGraph, topic);
       if (graph) {
-        bestCandidate = graph;
+        const sc = scoreCandidate(graph);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestCandidate = graph;
+        }
       }
 
       if (valid && graph) {
@@ -144,12 +307,12 @@ export async function generateNodes(topic, options = {}) {
     }
   }
 
-  // If repaired candidate has at least a valid root + >= 3 Level 1 nodes and >= 4 Level 2 sub-concepts, accept cleanly
+  // If repaired candidate has at least a valid root + >= 3 Level 1 nodes and >= 3 Level 2 sub-concepts, accept cleanly
   if (
     bestCandidate &&
     Array.isArray(bestCandidate.nodes) &&
     bestCandidate.nodes.filter((n) => n.level === 1).length >= 3 &&
-    bestCandidate.nodes.filter((n) => n.level === 2).length >= 4
+    bestCandidate.nodes.filter((n) => n.level === 2).length >= 3
   ) {
     return {
       ...bestCandidate,
@@ -387,7 +550,7 @@ async function invokeModuleGroup(group, topic, nodeTitle, classification, option
     options
   );
 
-  const model = singleModuleModels[normalizedType] || ollamaModuleModel;
+  const model = ollamaModuleModel;
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {

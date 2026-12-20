@@ -66,10 +66,12 @@ ${scopeGuidance}
 
 STRICT STRUCTURAL & QUALITY RULES:
 1. Create EXACTLY ONE root node (level: 0, parentId: null, prerequisites: []). Its title must match "${topic}".
-2. DYNAMIC NODE COUNT — NO FIXED LIMIT:
-   - Determine the number of Level 1 major concepts and Level 2 sub-concepts strictly from the actual breadth, depth, and complexity of "${topic}".
-   - Narrow topics should have fewer focused concepts; broad or complex subjects should include all genuinely important concepts without stopping at an arbitrary number like 4.
-3. Under every Level 1 node, create relevant domain-specific Level 2 sub-concept nodes (level: 2, parentId: that Level 1 node's id).
+2. NODE COUNT (balanced for clarity and completeness):
+   - Create 5 to 6 Level 1 major concepts (parentId = root id, level = 1).
+   - Under EVERY Level 1 node, create 2 to 3 distinct, domain-specific Level 2 sub-concepts (parentId = that Level 1 node's id, level = 2).
+   - Target roughly 15 to 24 total nodes. Do NOT dump all sub-concepts under one parent.
+   - NEVER repeat variations of the same hook/concept or invent filler nodes.
+3. Spread Level 2 sub-concepts evenly across ALL Level 1 parents (do NOT attach more than 4 children to any single Level 1 node).
 4. Use short, stable kebab-case IDs (e.g., "root", "network-layer", "subnetting"). Every ID and concept title must be unique (no semantic duplicates).
 5. NEVER use generic filler titles like "<Topic> Fundamentals", "<Topic> Patterns & Usage", or "<Topic> Best Practices" as sub-concepts when real subject-specific concepts exist.
 6. Prerequisites must form a valid DAG (Directed Acyclic Graph):

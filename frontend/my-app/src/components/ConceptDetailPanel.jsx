@@ -281,13 +281,20 @@ function ConceptDetailPanel({
   if (!targetNode) return null
 
   // Find module object from targetNode.modules corresponding to activeModuleType
+  // Do NOT fall back to targetModules[0], otherwise Video/Project tabs render Theory instead!
   const targetModules = targetNode.modules || concept?.modules || []
-  const activeModule = targetModules.find(m => m.type === activeModuleType) || targetModules[0] || {
+  const activeModule = targetModules.find(m => m.type === activeModuleType) || {
     id: `mod-${activeModuleType}`,
     number: 1,
     type: activeModuleType,
-    title: `${targetNode.label} Fundamentals`,
-    description: `Core learning materials for ${targetNode.label}.`,
+    title:
+      activeModuleType === 'video'
+        ? `${targetNode.label || targetNode.title} Video Masterclass`
+        : `${targetNode.label || targetNode.title} ${MODULE_TYPE_META[activeModuleType]?.label || activeModuleType}`,
+    description:
+      activeModuleType === 'video'
+        ? `Curated educational videos explaining ${targetNode.label || targetNode.title}.`
+        : `Core learning materials for ${targetNode.label || targetNode.title}.`,
     content: {}
   }
 
