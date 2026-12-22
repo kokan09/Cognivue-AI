@@ -4,6 +4,7 @@ import LearningProgress from "../models/LearningProgress.model.js";
 import SavedItem from "../models/SavedItem.model.js";
 import { computeBehaviourEvent } from "./mastery/behaviour.service.js";
 import { applyEvent } from "./mastery/mastery.service.js";
+import { markRecommendationFollowed } from "./frontier/frontier.service.js";
 
 export const MAX_DURATION_MS = 30 * 60 * 1000; // 30 minutes
 const CONCEPTS_COMPLETE_MS = 20 * 1000; // 20 seconds active time
@@ -350,6 +351,16 @@ export async function recordEventsBatch(userId, rawEvents) {
             }
         } catch (masteryError) {
             console.error("KMM behaviour trigger error:", masteryError);
+        }
+    }
+
+    // Fail-safe frontier recommendation follow tracking on concept_open
+    for (const ev of sanitizedDocs) {
+        if (ev.type !== "concept_open" || !ev.topic || !ev.nodeId) continue;
+        try {
+            await markRecommendationFollowed(ownerId, ev.topic, ev.nodeId);
+        } catch (followErr) {
+            console.error("Frontier follow tracking error:", followErr);
         }
     }
 

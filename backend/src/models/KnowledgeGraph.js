@@ -77,6 +77,41 @@ const knowledgeGraphSchema = new mongoose.Schema(
         from: String,
         to: String,
         relationship: String,
+        method: {
+          type: String,
+          default: "llm_generated",
+        },
+        status: {
+          type: String,
+          enum: ["proposed", "accepted", "rejected"],
+          default: "proposed",
+        },
+        strength: {
+          type: String,
+          enum: ["hard", "soft"],
+          default: "hard",
+        },
+        confidence: {
+          type: Number,
+          default: null,
+        },
+        reviewedBy: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          default: null,
+        },
+        reviewedAt: {
+          type: Date,
+          default: null,
+        },
+        reviewNote: {
+          type: String,
+          default: "",
+        },
+        flagCount: {
+          type: Number,
+          default: 0,
+        },
       },
     ],
   },

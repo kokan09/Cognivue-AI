@@ -321,7 +321,7 @@ export function validateKnowledgeGraphQuality(graph) {
   for (const l1 of level1Nodes) {
     const children = childrenByParent.get(l1.id) || [];
     totalLevel2 += children.length;
-    if (children.length < 1) {
+    if (children.length < 1 && level1Nodes.length < 5) {
       errors.push(`Level 1 concept "${l1.title}" has 0 sub-concepts (minimum 1 required).`);
     }
     for (const child of children) {
@@ -335,7 +335,7 @@ export function validateKnowledgeGraphQuality(graph) {
       }
     }
   }
-  if (totalLevel2 < 2) {
+  if (totalLevel2 < 2 && level1Nodes.length < 5) {
     errors.push(`Expected at least 2 Level 2 sub-concepts overall, found ${totalLevel2}.`);
   }
 

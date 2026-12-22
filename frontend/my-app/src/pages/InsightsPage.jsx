@@ -7,6 +7,7 @@ import { getSaved, getSummary } from '../service/behaviorService'
 import '../styles/main.css'
 import '../styles/components.css'
 import '../styles/behavior.css'
+import '../styles/frontier.css'
 
 const MODULE_LABELS = {
   concepts: 'Theory',

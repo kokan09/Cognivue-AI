@@ -32,7 +32,9 @@ function ConceptDetailPanel({
   moduleStatus = {},
   onRetryModule,
   masteryRecord,
-  onMasteryUpdate
+  onMasteryUpdate,
+  frontierStatus = null,
+  onJumpToNode,
 }) {
   const { user } = useAuthContext()
   const localMastery = useMastery(onMasteryUpdate ? null : techName)
@@ -408,6 +410,32 @@ function ConceptDetailPanel({
 
         <div className="concept-header-right">
           {user && <MasteryChip record={activeMasteryRecord} />}
+          {frontierStatus && (
+            <span className="frontier-detail-status">
+              {frontierStatus.zone === 'frontier'
+                ? 'On your frontier: ready to learn'
+                : frontierStatus.zone === 'blocked' || frontierStatus.zone === 'beyond'
+                  ? (
+                    <>
+                      <span>Locked until </span>
+                      {frontierStatus.unmetPrereqId && onJumpToNode ? (
+                        <button
+                          type="button"
+                          className="frontier-detail-link"
+                          onClick={() => onJumpToNode(frontierStatus.unmetPrereqId)}
+                        >
+                          {frontierStatus.unmetPrereqTitle || frontierStatus.unmetPrereqId}
+                        </button>
+                      ) : (
+                        <span>prerequisite</span>
+                      )}
+                    </>
+                  )
+                  : frontierStatus.zone === 'mastered'
+                    ? 'Mastered'
+                    : 'Solid'}
+            </span>
+          )}
           <SaveButton topic={techName} nodeId={targetNodeId} nodeTitle={targetNodeTitle} />
           <button
             ref={closeBtnRef}
@@ -852,6 +880,24 @@ function ConceptDetailPanel({
                         <p className="project-objective">
                           {content.taskGoal || 'Construct an end-to-end practical project applying the core concepts learned.'}
                         </p>
+
+                        {Array.isArray(content.toolsRequired) && content.toolsRequired.length > 0 && (
+                          <div className="project-steps-checklist">
+                            <h6>Recommended Tools &amp; Concepts:</h6>
+                            <div className="frontier-panel-flags">
+                              {content.toolsRequired.map((tool, tIdx) => (
+                                <span key={tIdx} className="frontier-flag-chip">{tool}</span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {content.expectedOutput && (
+                          <div className="project-steps-checklist">
+                            <h6>Expected Outcome:</h6>
+                            <p className="project-objective">{content.expectedOutput}</p>
+                          </div>
+                        )}
 
                         {content.requirements && content.requirements.length > 0 && (
                           <div className="project-steps-checklist">

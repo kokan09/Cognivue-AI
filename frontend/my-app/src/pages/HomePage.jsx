@@ -7,12 +7,16 @@ import TechSearchDropdown from '../components/TechSearchDropdown'
 import KnowledgeGraphView from '../components/KnowledgeGraphView'
 import ModuleDetailPanel from '../components/ModuleDetailPanel'
 import CurriculumLoader from '../components/CurriculumLoader'
+import FrontierPanel from '../components/FrontierPanel'
+import useFrontier from '../hooks/useFrontier'
+import API from '../service/api'
 import { getAllTechnologies, getTechnologyById, getTopicById } from '../service/curriculumService'
 import { generateKnowledgeGraph } from '../service/knowledgeGraphService'
 import behaviorTracker from '../service/behaviorTracker'
 import SaveButton from '../components/SaveButton'
 import '../styles/main.css'
 import '../styles/components.css'
+import '../styles/frontier.css'
 
 function HomePage({ theme, setTheme }) {
   const [graphData, setGraphData] = useState(null)
@@ -27,8 +31,13 @@ function HomePage({ theme, setTheme }) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
   const [learningMode, setLearningMode] = useState('general')
   const [learningScope, setLearningScope] = useState('subject')
+  const [focusNodeId, setFocusNodeId] = useState(undefined)
   const prevTopicRef = useRef(null)
   const graphAbortRef = useRef(null)
+  const frontierData = useFrontier(graphData?.tech?.name, {
+    mode: graphData?.tech?.mode || learningMode,
+    scope: graphData?.tech?.scope || learningScope,
+  })
 
   const availableTechs = getAllTechnologies()
   const coreSubjects = [
@@ -447,6 +456,24 @@ function HomePage({ theme, setTheme }) {
                 </div>
 
                 {/* 6. BOTTOM FOOTER WITH THEME BULB AT BOTTOM RIGHT */}
+                <FrontierPanel
+                  topic={graphData?.tech?.name}
+                  frontierData={frontierData}
+                  onStartConcept={(nodeId) => setFocusNodeId(nodeId)}
+                  onExpandRoadmap={async () => {
+                    if (!graphData?.tech?.name) return
+                    try {
+                      await API.post('/knowledge-graph/expand', {
+                        topic: graphData.tech.name,
+                        mode: graphData.tech.mode || learningMode,
+                        scope: graphData.tech.scope || learningScope,
+                      })
+                      handleSelectQuery(graphData.tech.name)
+                    } catch {
+                      // Fail-safe: leave existing roadmap intact
+                    }
+                  }}
+                />
                 <div className="sidebar-bottom-footer">
                   <span className="sidebar-footer-text">Cognivue AI</span>
                   <div
@@ -469,6 +496,8 @@ function HomePage({ theme, setTheme }) {
                 selectedModuleId={selectedModule?.id}
                 onSelectConcept={handleSelectConcept}
                 onSelectModule={handleSelectModule}
+                focusNodeId={focusNodeId}
+                frontierData={frontierData}
               />
             </main>
           </div>

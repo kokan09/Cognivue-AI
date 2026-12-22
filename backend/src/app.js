@@ -12,6 +12,7 @@ import courseRoute from "./routes/course.route.js";
 import knowledgeGraphRoutes from "./routes/knowledgeGraph.route.js";
 import behaviorRoutes from "./routes/behavior.route.js";
 import masteryRoutes from "./routes/mastery.route.js";
+import frontierRoutes from "./routes/frontier.route.js";
 
 const app = express();
 
@@ -34,6 +35,7 @@ app.use("/api/knowledge-graph", knowledgeGraphRoutes);
 app.use("/api/youtube", youtubeRoutes);
 app.use("/api/behavior", behaviorRoutes);
 app.use("/api/mastery", masteryRoutes);
+app.use("/api/frontier", frontierRoutes);
 
 app.get("/", (req, res) => {
     res.status(200).json({

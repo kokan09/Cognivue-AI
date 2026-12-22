@@ -5,7 +5,17 @@ import { generateSingleNodeModule } from "../service/knowledgeGraphService";
 import behaviorTracker from "../service/behaviorTracker";
 import useAuthContext from "../Features/auth/hook/auth.hook";
 import useMastery from "../hooks/useMastery";
+import useFrontier from "../hooks/useFrontier";
 import { getMasteryClassName } from "../utils/masteryUi";
+import {
+  formatFrontierMastery,
+  formatFrontierReason,
+  FRONTIER_ZONE_CLASS,
+  FRONTIER_ZONE_LABELS,
+  FRONTIER_ZONE_ORDER,
+  getZoneClassName,
+  getZoneLabel,
+} from "../utils/frontierUi";
 import { MasteryLegend } from "./MasteryChip";
 
 function formatConceptLines(label) {
@@ -51,11 +61,23 @@ function KnowledgeGraphView({
   graphData,
   selectedConceptId,
   onSelectConcept,
-  onSelectModule
+  onSelectModule,
+  focusNodeId,
+  frontierData: externalFrontierData,
 }) {
   const { tech, nodes = [], conceptNodes = [], edges = [] } = graphData || {}
   const { user } = useAuthContext()
-  const { byNodeId: masteryByNodeId, updateFromResult: updateMasteryFromResult } = useMastery(tech?.name)
+  const internalFrontier = useFrontier(
+    externalFrontierData ? null : tech?.name,
+    { mode: tech?.mode || 'general', scope: tech?.scope || 'subject' }
+  )
+  const frontierData = externalFrontierData || internalFrontier
+  const { byNodeId: masteryByNodeId, updateFromResult: updateMasteryFromResult } = useMastery(
+    tech?.name,
+    { onAfterUpdate: () => frontierData?.refresh?.() }
+  )
+  const [frontierViewOn, setFrontierViewOn] = useState(false)
+  const [hoveredFrontierNodeId, setHoveredFrontierNodeId] = useState(null)
 
   // 1. Root Core expansion state:
   // Level 0 (false): Only the central Tech node is displayed with invitation badge
@@ -70,6 +92,29 @@ function KnowledgeGraphView({
     setIsRootExpanded(true)
     setExpandedConceptId(selectedConceptId)
   }, [selectedConceptId, conceptNodes])
+
+  // Optional focusNodeId: expands parent and opens target subnode using existing handlers
+  useEffect(() => {
+    if (!focusNodeId) return
+    for (const parent of conceptNodes) {
+      if (parent.id === focusNodeId) {
+        setIsRootExpanded(true)
+        setExpandedConceptId(parent.id)
+        if (!parent.subConcepts || parent.subConcepts.length === 0) {
+          handleSubnodeClick(parent, parent)
+        }
+        return
+      }
+      const matchSub = (parent.subConcepts || []).find((s) => s.id === focusNodeId)
+      if (matchSub) {
+        setIsRootExpanded(true)
+        setExpandedConceptId(parent.id)
+        handleSubnodeClick(matchSub, parent)
+        return
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNodeId])
 
   // 2. Active Sub-node state (opens full Theory / Test / Module page)
   const [activeSubnode, setActiveSubnode] = useState(null)
@@ -425,6 +470,25 @@ function KnowledgeGraphView({
 
   return (
     <div className={`knowledge-graph-panel large-graph-view relative-container ${isAnyExpanded ? 'is-camera-zoomed' : ''}`}>
+      {/* Additive Frontier View Toggle (default OFF) */}
+      <div className="frontier-toolbar-row">
+        <button
+          type="button"
+          className={`frontier-toggle-btn${frontierViewOn ? ' is-on' : ''}`}
+          aria-pressed={frontierViewOn}
+          onClick={() => {
+            const nextVal = !frontierViewOn
+            setFrontierViewOn(nextVal)
+            if (nextVal) {
+              behaviorTracker.track('frontier_view', { topic: tech?.name || undefined })
+            }
+          }}
+        >
+          <span>Frontier view</span>
+          <span>{frontierViewOn ? 'ON' : 'OFF'}</span>
+        </button>
+      </div>
+
       {/* WIDESCREEN SVG GRAPH CANVAS */}
       <div className="svg-canvas-container large-canvas">
         <svg
@@ -624,6 +688,27 @@ function KnowledgeGraphView({
               })}
             </g>
 
+            {/* Boundary edges (known -> not-known) when Frontier view is ON */}
+            {frontierViewOn && isRootExpanded && (frontierData?.boundaryEdges || []).length > 0 && (
+              <g className="frontier-boundary-edges-layer" pointerEvents="none">
+                {(frontierData.boundaryEdges || []).map((bEdge, idx) => {
+                  const fromPos = nodePositions.get(bEdge.from)
+                  const toPos = nodePositions.get(bEdge.to)
+                  if (!fromPos || !toPos) return null
+                  return (
+                    <line
+                      key={`frontier-boundary-${bEdge.from}-${bEdge.to}-${idx}`}
+                      x1={fromPos.x}
+                      y1={fromPos.y}
+                      x2={toPos.x}
+                      y2={toPos.y}
+                      className="frontier-boundary-edge"
+                    />
+                  )
+                })}
+              </g>
+            )}
+
             {/* 4. MAIN CONCEPT NODES & SUBNODES (SPRING ANIMATED RADIAL BLOSSOM) */}
             <AnimatePresence>
               {isRootExpanded && conceptPositions.map((pos, idx) => {
@@ -699,6 +784,8 @@ function KnowledgeGraphView({
                           {pos.subnodes.map((sub, sIdx) => {
                             const subColor = sub.color || '#F2B880'
                             const masteryClass = user ? getMasteryClassName(masteryByNodeId[sub.id]) : ''
+                            const fZone = frontierViewOn ? frontierData?.zoneByNodeId?.[sub.id]?.zone : null
+                            const frontierClass = fZone ? getZoneClassName(fZone) : ''
 
                             return (
                               <motion.g
@@ -713,9 +800,14 @@ function KnowledgeGraphView({
                                   delay: sIdx * 0.035
                                 }}
                                 style={{ cursor: 'pointer', pointerEvents: 'all' }}
-                                className={`subnode-svg-group is-subnode-expanded${masteryClass ? ` ${masteryClass}` : ''}`}
+                                className={`subnode-svg-group is-subnode-expanded${masteryClass ? ` ${masteryClass}` : ''}${frontierClass ? ` ${frontierClass}` : ''}`}
                                 data-node-id={sub.id}
                                 data-parent-concept-id={pos.id}
+                                data-frontier-zone={fZone || undefined}
+                                onMouseEnter={() => frontierViewOn && setHoveredFrontierNodeId(sub.id)}
+                                onMouseLeave={() => setHoveredFrontierNodeId(null)}
+                                onFocus={() => frontierViewOn && setHoveredFrontierNodeId(sub.id)}
+                                onBlur={() => setHoveredFrontierNodeId(null)}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   handleSubnodeClick(sub, pos)
@@ -810,9 +902,14 @@ function KnowledgeGraphView({
 
                     {/* B. MAIN CONCEPT NODE (CLICKABLE TO ZOOM AND REVEAL SUBNODES) */}
                     <g
-                      className={`concept-node-svg-group ${isThisExpanded ? 'is-active-expanded-node' : ''} ${isSelected ? 'active-concept-node' : ''}`}
+                      className={`concept-node-svg-group ${isThisExpanded ? 'is-active-expanded-node' : ''} ${isSelected ? 'active-concept-node' : ''}${frontierViewOn && frontierData?.zoneByNodeId?.[pos.id]?.zone ? ` ${getZoneClassName(frontierData.zoneByNodeId[pos.id].zone)}` : ''}`}
                       style={{ cursor: 'pointer', pointerEvents: isDimmed ? 'none' : 'all' }}
                       data-concept-id={pos.id}
+                      data-frontier-zone={frontierViewOn ? (frontierData?.zoneByNodeId?.[pos.id]?.zone || undefined) : undefined}
+                      onMouseEnter={() => frontierViewOn && setHoveredFrontierNodeId(pos.id)}
+                      onMouseLeave={() => setHoveredFrontierNodeId(null)}
+                      onFocus={() => frontierViewOn && setHoveredFrontierNodeId(pos.id)}
+                      onBlur={() => setHoveredFrontierNodeId(null)}
                       onClick={(e) => {
                         e.stopPropagation()
                         handleConceptClick(pos.id)
@@ -932,6 +1029,34 @@ function KnowledgeGraphView({
         </svg>
       </div>
 
+      {/* 5-item Frontier Legend + Hover/Focus Tooltip (only when Frontier view is ON) */}
+      {frontierViewOn && (
+        <div className="frontier-legend" aria-label="Frontier zones legend">
+          {FRONTIER_ZONE_ORDER.map((z) => (
+            <span key={z} className="frontier-legend-item">
+              <span className={`frontier-swatch ${FRONTIER_ZONE_CLASS[z]}`} aria-hidden="true" />
+              <span>{FRONTIER_ZONE_LABELS[z]}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {frontierViewOn && hoveredFrontierNodeId && frontierData?.zoneByNodeId?.[hoveredFrontierNodeId] && (
+        (() => {
+          const info = frontierData.zoneByNodeId[hoveredFrontierNodeId]
+          const rec = frontierData.nextByNodeId?.[hoveredFrontierNodeId]
+          return (
+            <div className="frontier-tooltip" role="tooltip">
+              <div className="frontier-tooltip-title">{info.title}</div>
+              <div className="frontier-tooltip-meta">
+                {getZoneLabel(info.zone)} · {formatFrontierMastery(info.mEff)}
+              </div>
+              <div>{formatFrontierReason(rec || info)}</div>
+            </div>
+          )
+        })()
+      )}
+
       {/* DETAIL PANEL MODAL: OPENS WHEN ANY SUBNODE IS CLICKED */}
       {user && <MasteryLegend />}
       <AnimatePresence>
@@ -966,6 +1091,24 @@ function KnowledgeGraphView({
                 onRetryModule={(type) => loadSingleModule(activeSubnode, type, { forceRegenerate: true })}
                 masteryRecord={masteryByNodeId[activeSubnode.id] || null}
                 onMasteryUpdate={updateMasteryFromResult}
+                frontierStatus={frontierData?.zoneByNodeId?.[activeSubnode.id] || null}
+                onJumpToNode={(targetId) => {
+                  for (const parent of conceptNodes) {
+                    if (parent.id === targetId) {
+                      setIsRootExpanded(true)
+                      setExpandedConceptId(parent.id)
+                      if (!parent.subConcepts || parent.subConcepts.length === 0) handleSubnodeClick(parent, parent)
+                      return
+                    }
+                    const matchSub = (parent.subConcepts || []).find((s) => s.id === targetId)
+                    if (matchSub) {
+                      setIsRootExpanded(true)
+                      setExpandedConceptId(parent.id)
+                      handleSubnodeClick(matchSub, parent)
+                      return
+                    }
+                  }
+                }}
               />
             </motion.div>
           </div>

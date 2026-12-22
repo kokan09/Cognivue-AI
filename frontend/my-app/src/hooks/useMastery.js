@@ -23,7 +23,8 @@ function indexByNodeId(concepts) {
   return map
 }
 
-export default function useMastery(topic) {
+export default function useMastery(topic, options = {}) {
+  const { onAfterUpdate } = options
   const { user } = useAuthContext()
   const userKey = getUserKey(user)
   const topicKey = normalizeTopicKey(topic)
@@ -114,8 +115,11 @@ export default function useMastery(topic) {
       if (targetKey === cacheKey) {
         setByNodeId(nextMap)
       }
+      if (typeof onAfterUpdate === 'function') {
+        onAfterUpdate(record)
+      }
     },
-    [userKey, topicKey, cacheKey]
+    [userKey, topicKey, cacheKey, onAfterUpdate]
   )
 
   const concepts = useMemo(() => Object.values(byNodeId), [byNodeId])

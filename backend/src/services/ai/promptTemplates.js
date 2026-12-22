@@ -1,45 +1,37 @@
 import { resolveSyntaxContext } from "./syntaxResolver.js";
 
 const CATEGORY_GRAPH_GUIDANCE = {
-  programming_language: `Focus on language foundations, type system & memory/execution model, control flow & functions, object/module abstractions, error handling, standard library, concurrency/async, and testing/tooling.`,
+  programming_language: `Focus on language foundations, type system & execution model, control flow & functions, abstractions/modules, error handling, standard library, concurrency/async, and testing/tooling.`,
   web_development: `Focus on architecture, core building blocks, state/data flow, routing/APIs, authentication/security, persistence/integration, performance, and deployment.`,
-  core_cs: `Focus on formal foundations, layered/system architectures, core algorithms & protocols, internal mechanisms, trade-offs, and analysis/problem-solving techniques.
-Examples of strong academic structuring:
-- Computer Networks: Network Fundamentals, Network Models (OSI, TCP/IP, Encapsulation), Data Link Layer, Network Layer (IPv4/IPv6, Subnetting, Routing, ARP/ICMP), Transport Layer (TCP, UDP, Flow & Congestion Control), Application Layer, Network Security.
-- DBMS: Database Fundamentals, Relational Model, SQL, Database Normalization (Functional Dependencies, 1NF, 2NF, 3NF, BCNF, Lossless Decomposition), Transactions (ACID, States, Serializability, Conflict Serializability), Concurrency Control, Recovery.
-- Operating Systems: OS Overview, Process Management & Scheduling, Process Synchronization & Deadlocks, Memory Management & Virtual Memory, File Systems, I/O & Disk Scheduling.
-- OOP: OOP Fundamentals, Classes & Objects, Encapsulation, Inheritance, Polymorphism, Abstraction, Composition/Aggregation & Design.
-- Theory of Computation: Formal Languages & Finite Automata (DFA/NFA), Regular Expressions & Pumping Lemma, Context-Free Grammars & Pushdown Automata, Turing Machines, Decidability & Complexity.
-- Compiler Design: Lexical Analysis, Syntax Analysis (LL/LR Parsing), Semantic Analysis, Intermediate Code Generation, Code Optimization, Code Generation.
-- Computer Organization & Architecture: Digital Logic & Data Representation, CPU & Instruction Cycle, Microprogrammed vs Hardwired Control, Pipelining, Memory Hierarchy & Cache, I/O Organization.`,
-  advanced_cs: `Focus on mathematical/cryptographic/distributed foundations, system architecture, core algorithms/models/consensus, implementation frameworks, security/limitations, and real-world applications.`,
-  other_technical: `Structure the subject from foundational principles and terminology through core mechanisms, analytical methods, system design, and practical applications.`,
+  core_cs: `Focus on formal foundations, layered/system architectures, core algorithms & protocols, internal mechanisms, trade-offs, and analysis/problem-solving techniques.`,
+  advanced_cs: `Focus on theoretical/mathematical foundations, system architecture, core models/algorithms/protocols, frameworks/tools, security/limitations, and real-world applications.`,
+  other_technical: `Organize the topic dynamically from its foundational principles and terminology through core mechanisms, tools/methods, analytical frameworks, and real-world applications. Do NOT assume the topic belongs to Computer Science.`,
 };
 
 function getScopeGuidance(mode, scope) {
   if (mode !== "academic") {
-    return `Learning Mode: General Technical Mastery.
+    return `Learning Mode: General Mastery.
 Scope: ${scope}.
-Organize into clear, progressive technical concepts.`;
+Organize dynamically into clear, progressive concepts matching the topic's true breadth and complexity.`;
   }
 
   const scopeMap = {
-    subject: `Scope: Complete University Subject (e.g., Mumbai University Computer Engineering curriculum style).
-- Level 1 nodes should represent major Academic Modules / Units of the subject (5 to 7 modules).
-- Level 2 nodes under each Level 1 node should represent the specific Chapters / Core Concepts within that unit (2 to 4 per unit).
-- Do NOT invent fake official Mumbai University module numbers (e.g. do not write "MU Module 3.2" unless verified). Use clean conceptual titles.`,
+    subject: `Scope: Complete Academic Subject.
+- Level 1 nodes represent the major Units / Modules of the subject.
+- Level 2 nodes represent the specific Chapters / Core Concepts within each unit.
+- Do NOT invent fake official university module numbers unless verified.`,
     unit: `Scope: Individual Academic Unit / Module.
-- Level 1 nodes should represent the major Chapters / Topics inside this unit (4 to 6).
-- Level 2 nodes should represent specific Sub-Concepts, Theorems, Algorithms, or Mechanisms inside each chapter (2 to 4 per chapter).`,
+- Level 1 nodes represent the major Chapters / Topics inside this unit.
+- Level 2 nodes represent specific Sub-Concepts, Theorems, Algorithms, or Mechanisms inside each chapter.`,
     chapter: `Scope: Individual Chapter.
-- Level 1 nodes should represent the key Concepts / Mechanisms in this chapter (4 to 6).
-- Level 2 nodes should represent specific Sub-Topics, Variants, or Worked Problem Types (2 to 4 per concept).`,
+- Level 1 nodes represent the key Concepts / Mechanisms in this chapter.
+- Level 2 nodes represent specific Sub-Topics, Variants, or Worked Problem Types.`,
     concept: `Scope: Deep Concept Breakdown.
-- Level 1 nodes should represent the Core Aspects (Definition & Intuition, Formal Rules/Mechanics, Algorithms/Protocols, Edge Cases & Applications) (4 to 5).
-- Level 2 nodes should represent focused Sub-Concepts (2 to 3 per aspect).`,
+- Level 1 nodes represent the Core Aspects (Definition & Intuition, Mechanics/Rules, Methods/Applications, Edge Cases).
+- Level 2 nodes represent focused Sub-Concepts.`,
   };
 
-  return `Learning Mode: Academic / University Engineering Mode.
+  return `Learning Mode: Academic / University Mode.
 ${scopeMap[scope] || scopeMap.subject}`;
 }
 
@@ -55,8 +47,8 @@ export function buildGraphPrompt(topic, classification, options = {}) {
       ? `\nPREVIOUS ATTEMPT FAILED VALIDATION. FIX ALL OF THESE ISSUES:\n- ${retryErrors.join("\n- ")}\n`
       : "";
 
-  const systemPrompt = `You are an expert Computer Science & Engineering curriculum architect.
-Your task is to generate a COMPLETE, accurate, domain-specific 3-tier learning Knowledge Graph for the given subject.
+  const systemPrompt = `You are an expert curriculum architect across academic, scientific, technical, engineering, and professional domains.
+Your task is to generate a COMPLETE, accurate, domain-specific 3-tier learning Knowledge Graph for the given topic.
 
 DETECTED DOMAIN: ${classification?.categoryLabel || category}
 DOMAIN GUIDANCE:
@@ -239,7 +231,7 @@ export function buildSingleModulePrompt(moduleType, topic, nodeTitle, classifica
   const isCodeHeavy = Boolean(classification?.isCodeHeavy);
   const syntaxCtx = resolveSyntaxContext(topic, nodeTitle, category);
 
-  const header = `You are an expert Computer Science educator.
+  const header = `You are an expert educator teaching ${topic}.
 Subject: ${topic} (${classification?.categoryLabel || category})
 Concept: ${nodeTitle}
 Mode: ${mode} (${scope})

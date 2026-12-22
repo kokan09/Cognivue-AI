@@ -46,7 +46,9 @@ const classifierModel = new ChatOllama({
   model: ollamaModelName,
   temperature: 0,
   maxRetries: 1,
-  keepAlive: "10m",
+  keepAlive: "30m",
+  numCtx: 1024,
+  numPredict: 256,
 });
 
 /**

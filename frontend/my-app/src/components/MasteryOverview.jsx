@@ -6,6 +6,7 @@ import {
   getTopicMastery,
 } from '../service/masteryService'
 import MasteryChip from './MasteryChip'
+import FrontierOverview from './FrontierOverview'
 import {
   formatMasteryScore,
   hasMasteryEvidence,
@@ -69,6 +70,7 @@ function MasteryOverview() {
   const [loading, setLoading] = useState(true)
   const [topicLoading, setTopicLoading] = useState(false)
   const [error, setError] = useState('')
+  const [frontierStatus, setFrontierStatus] = useState('idle')
 
   const [expandedId, setExpandedId] = useState(null)
   const [historyLoadingId, setHistoryLoadingId] = useState(null)
@@ -306,7 +308,8 @@ function MasteryOverview() {
               </div>
             </article>
 
-            {/* Next up (frontier) + confirmation alerts */}
+            {/* Next up (frontier) fallback when FrontierOverview is unavailable */}
+            {frontierStatus !== 'ok' && (
             <article className="insights-card">
               <div className="insights-card-header">
                 <h3 className="insights-card-title">Next Up</h3>
@@ -356,7 +359,10 @@ function MasteryOverview() {
                 </div>
               )}
             </article>
+            )}
           </div>
+
+          <FrontierOverview topic={selectedTopic} onStatusChange={setFrontierStatus} />
 
           {/* Concept mastery table + expandable history timeline */}
           <article className="insights-card">

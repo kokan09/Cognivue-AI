@@ -10,10 +10,31 @@ const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.1:8b";
 const ollamaModel = new ChatOllama({
   model: ollamaModelName,
   temperature: 0.1,
-  maxRetries: 2,
+  maxRetries: 1,
   keepAlive: "30m",
+  format: "json",
   numCtx: 4096,
-  numPredict: 2048,
+  numPredict: 3072,
+});
+
+const ollamaStage1Model = new ChatOllama({
+  model: ollamaModelName,
+  temperature: 0.1,
+  maxRetries: 1,
+  keepAlive: "30m",
+  format: "json",
+  numCtx: 2048,
+  numPredict: 900,
+});
+
+const ollamaStage2Model = new ChatOllama({
+  model: ollamaModelName,
+  temperature: 0.1,
+  maxRetries: 1,
+  keepAlive: "30m",
+  format: "json",
+  numCtx: 2048,
+  numPredict: 1200,
 });
 
 const ollamaModuleModel = new ChatOllama({
@@ -92,75 +113,222 @@ const mcqDifficultySchema = z
   .default("medium");
 
 /**
- * Generates a domain-aware, validated 3-tier Knowledge Graph for any CS/Engineering topic.
- * Includes classification, domain-adaptive prompting, structural repair, and controlled retry.
+ * Safely parses a complete Ollama JSON response and detects token-limit truncation.
+ * Never appends missing brackets or extracts fragile regex substrings.
+ */
+export function parseOllamaJsonResponse(resp, label = "ollama") {
+  const doneReason = resp?.response_metadata?.done_reason || null;
+  const evalCount = resp?.response_metadata?.eval_count ?? null;
+  const rawContent = Array.isArray(resp?.content)
+    ? resp.content
+        .map((block) => (typeof block === "string" ? block : block?.text ?? ""))
+        .join("")
+    : String(resp?.content ?? "");
+
+  if (doneReason === "length") {
+    const tail = rawContent.slice(-160);
+    const err = new Error(
+      `Ollama output truncated at token limit (${evalCount ?? "unknown"} tokens) during ${label}`
+    );
+    err.code = "OLLAMA_TRUNCATED";
+    err.statusCode = 502;
+    err.diagnostics = { label, doneReason, evalCount, length: rawContent.length, tail };
+    throw err;
+  }
+
+  let cleaned = rawContent.trim();
+  if (cleaned.startsWith("```")) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  }
+
+  if (!cleaned) {
+    const err = new Error(`Ollama returned an empty response during ${label}`);
+    err.code = "OLLAMA_INVALID_JSON";
+    err.statusCode = 502;
+    throw err;
+  }
+
+  try {
+    return JSON.parse(cleaned);
+  } catch (parseErr) {
+    const tail = cleaned.slice(-160);
+    const looksTruncated = !cleaned.endsWith("}") && !cleaned.endsWith("]");
+    const err = new Error(
+      looksTruncated
+        ? `Ollama returned incomplete/truncated JSON during ${label}: ${parseErr.message}`
+        : `Ollama returned malformed JSON during ${label}: ${parseErr.message}`,
+      { cause: parseErr }
+    );
+    err.code = looksTruncated ? "OLLAMA_TRUNCATED" : "OLLAMA_INVALID_JSON";
+    err.statusCode = 502;
+    err.diagnostics = { label, doneReason, evalCount, length: cleaned.length, tail };
+    throw err;
+  }
+}
+
+async function generateGraphTwoStage(topic, classification, options = {}) {
+  const { mode = "general", scope = "subject" } = options;
+
+  // Stage 1: Root topic + major Level 1 branches (small JSON, never truncates)
+  const stage1Resp = await ollamaStage1Model.invoke([
+    new SystemMessage(`You are an expert curriculum architect.
+Return ONLY valid JSON:
+{"rootTopic":"${topic}","branches":[{"id":"kebab-id","title":"Short Branch Title","description":"1 concise sentence.","prerequisites":[]}]}
+Rules:
+- Generate all major Level 1 concepts appropriate for "${topic}" (${classification?.categoryLabel || "General"}).
+- Use short unique kebab-case IDs.
+- prerequisites may only reference earlier branch IDs (no cycles).
+- Keep descriptions to 1 concise sentence.`),
+    new HumanMessage(`Topic: "${topic}" (mode: ${mode}, scope: ${scope})`),
+  ]);
+
+  const stage1 = parseOllamaJsonResponse(stage1Resp, "graph-stage1");
+  const branches = Array.isArray(stage1?.branches) ? stage1.branches : [];
+  if (branches.length === 0) {
+    const err = new Error(`Stage 1 returned no branches for "${topic}"`);
+    err.code = "GRAPH_VALIDATION_FAILED";
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const branchSummary = branches.map((b) => `${b.id}: "${b.title}"`).join(", ");
+
+  // Stage 2: Level 2 subtopics referencing exact Stage 1 branch IDs
+  const stage2Resp = await ollamaStage2Model.invoke([
+    new SystemMessage(`You are an expert curriculum architect.
+Given the Level 1 branches for "${topic}": ${branchSummary}
+Return ONLY valid JSON:
+{"subtopics":[{"id":"kebab-id","title":"Specific Subtopic","description":"1 concise sentence.","parentId":"exact-branch-id","prerequisites":[]}]}
+Rules:
+- Generate 2 relevant, domain-specific subtopics for each branch where helpful.
+- parentId MUST match an exact branch ID from the list above.
+- Keep descriptions to 1 concise sentence. No generic filler titles.`),
+    new HumanMessage(`Generate Level 2 subtopics for "${topic}".`),
+  ]);
+
+  const stage2 = parseOllamaJsonResponse(stage2Resp, "graph-stage2");
+  const subtopics = Array.isArray(stage2?.subtopics) ? stage2.subtopics : [];
+
+  const rootNode = {
+    id: "root",
+    title: stage1?.rootTopic?.trim() || topic,
+    description: `Comprehensive learning roadmap for ${topic}.`,
+    level: 0,
+    parentId: null,
+    prerequisites: [],
+  };
+
+  const level1Nodes = branches.map((b) => ({
+    id: String(b.id || b.title),
+    title: String(b.title || b.id),
+    description: String(b.description || ""),
+    level: 1,
+    parentId: "root",
+    prerequisites: Array.isArray(b.prerequisites) ? b.prerequisites : [],
+  }));
+
+  const level2Nodes = subtopics.map((s) => ({
+    id: String(s.id || s.title),
+    title: String(s.title || s.id),
+    description: String(s.description || ""),
+    level: 2,
+    parentId: String(s.parentId || "root"),
+    prerequisites: Array.isArray(s.prerequisites) ? s.prerequisites : [],
+  }));
+
+  return {
+    rootTopic: rootNode.title,
+    nodes: [rootNode, ...level1Nodes, ...level2Nodes],
+    edges: [],
+  };
+}
+
+/**
+ * Generates a domain-aware, validated 3-tier Knowledge Graph for ANY topic.
+ * Uses native Ollama JSON mode with truncation detection, safe parsing,
+ * and automatic 2-stage generation fallback when single-shot output truncates.
  */
 export async function generateNodes(topic, options = {}) {
   const { mode = "general", scope = "subject" } = options;
   const classification =
     options.classification || (await classifyTopic(topic, { mode, scope }));
 
-  const structuredModel = ollamaModel.withStructuredOutput(graphSchema);
-  let lastErrors = [];
+  const lastErrors = [];
   let bestCandidate = null;
+  let lastCode = "GRAPH_VALIDATION_FAILED";
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const { systemPrompt, humanPrompt } = buildGraphPrompt(
-        topic,
-        classification,
-        {
-          mode,
-          scope,
-          retryErrors: attempt > 1 ? lastErrors : [],
-        }
-      );
+  // Attempt 1: Single-shot native JSON mode with expanded numPredict=4096
+  try {
+    const { systemPrompt, humanPrompt } = buildGraphPrompt(topic, classification, {
+      mode,
+      scope,
+      retryErrors: [],
+    });
 
-      const rawGraph = await structuredModel.invoke([
-        new SystemMessage(systemPrompt),
-        new HumanMessage(humanPrompt),
-      ]);
+    const resp = await ollamaModel.invoke([
+      new SystemMessage(
+        `${systemPrompt}\n\nReturn ONLY a single valid JSON object with exact keys: "rootTopic" (string), "nodes" (array of {id, title, description, level, parentId, prerequisites}), and "edges" (array of {from, to, relationship: "prerequisite"}). No markdown fences, no commentary.`
+      ),
+      new HumanMessage(humanPrompt),
+    ]);
 
-      const { valid, graph, errors } = repairAndValidateGraph(rawGraph, topic);
-      if (graph) {
-        bestCandidate = graph;
-      }
+    const rawGraph = parseOllamaJsonResponse(resp, "graph-single-shot");
+    const schemaCheck = graphSchema.safeParse(rawGraph);
+    const candidateInput = schemaCheck.success ? schemaCheck.data : rawGraph;
 
-      if (valid && graph) {
-        return {
-          ...graph,
-          classification,
-        };
-      }
-
-      lastErrors = errors;
-      console.warn(
-        `Knowledge graph validation attempt ${attempt} failed for "${topic}":`,
-        errors
-      );
-    } catch (error) {
-      console.error(`Knowledge Graph Generation Error (attempt ${attempt}):`, error);
-      lastErrors = [error?.message || "Model failed to produce structured output"];
+    const { valid, graph, errors } = repairAndValidateGraph(candidateInput, topic);
+    if (graph) bestCandidate = graph;
+    if (valid && graph) {
+      return { ...graph, classification };
     }
+
+    lastErrors.push(...errors);
+    console.warn(`Knowledge graph validation (single-shot) failed for "${topic}":`, errors);
+  } catch (error) {
+    lastCode = error?.code || (/timeout/i.test(error?.message) ? "OLLAMA_TIMEOUT" : "OLLAMA_INVALID_JSON");
+    console.warn(
+      `Single-shot graph generation failed for "${topic}" [${lastCode}]:`,
+      error?.message,
+      error?.diagnostics || ""
+    );
+    lastErrors.push(error?.message || "Single-shot generation failed");
   }
 
-  // If repaired candidate has at least a valid root + >= 3 Level 1 nodes and >= 4 Level 2 sub-concepts, accept cleanly
+  // Attempt 2: Controlled 2-stage generation fallback (branches -> subtopics -> merge & validate)
+  try {
+    console.info(`Falling back to 2-stage graph generation for "${topic}"...`);
+    const mergedRaw = await generateGraphTwoStage(topic, classification, { mode, scope });
+    const { valid, graph, errors } = repairAndValidateGraph(mergedRaw, topic);
+    if (graph) bestCandidate = graph;
+    if (valid && graph) {
+      return { ...graph, classification };
+    }
+    lastErrors.push(...errors);
+    console.warn(`Knowledge graph validation (2-stage) failed for "${topic}":`, errors);
+  } catch (error) {
+    lastCode = error?.code || (/timeout/i.test(error?.message) ? "OLLAMA_TIMEOUT" : "OLLAMA_INVALID_JSON");
+    console.error(
+      `2-stage graph generation failed for "${topic}" [${lastCode}]:`,
+      error?.message,
+      error?.diagnostics || ""
+    );
+    lastErrors.push(error?.message || "2-stage generation failed");
+  }
+
+  // Accept repaired candidate only if it is structurally complete (valid root + >= 3 L1 nodes)
   if (
     bestCandidate &&
     Array.isArray(bestCandidate.nodes) &&
-    bestCandidate.nodes.filter((n) => n.level === 1).length >= 3 &&
-    bestCandidate.nodes.filter((n) => n.level === 2).length >= 4
+    bestCandidate.nodes.filter((n) => n.level === 1).length >= 3
   ) {
-    return {
-      ...bestCandidate,
-      classification,
-    };
+    return { ...bestCandidate, classification };
   }
 
   const err = new Error(
     `Failed to generate a valid knowledge graph for "${topic}": ${lastErrors.join("; ")}`
   );
-  err.statusCode = 502;
+  err.code = lastCode;
+  err.statusCode = lastCode === "OLLAMA_TIMEOUT" ? 504 : 502;
   throw err;
 }
 

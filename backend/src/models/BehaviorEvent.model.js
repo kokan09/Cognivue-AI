@@ -34,6 +34,10 @@ export const BEHAVIOR_EVENT_TYPES = [
     "mouse_check_passed",
     "mouse_check_failed",
     "click",
+    "frontier_view",
+    "frontier_click",
+    "frontier_dismiss",
+    "frontier_follow",
 ];
 
 export const MODULE_TYPES = ["concepts", "video", "mcq", "test", "project"];
