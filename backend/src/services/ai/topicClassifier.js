@@ -40,15 +40,17 @@ const classificationSchema = z.object({
   academicDiscipline: z.string(),
 });
 
+const ollamaBaseUrl = process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434";
 const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
 
 const classifierModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0,
   maxRetries: 0,
   keepAlive: "30m",
   format: "json",
-  numCtx: 2048,
+  numCtx: 4096,
   numPredict: 256,
 });
 
@@ -181,6 +183,12 @@ export async function classifyTopic(rawTopic, options = {}) {
   }
 
   const cleanTopic = check.cleanTopic;
+
+  // Fast path: known programming/web/core/advanced CS topics don't need an extra LLM round-trip
+  const heuristic = heuristicFallbackClassify(cleanTopic, mode);
+  if (heuristic.category !== "other_technical") {
+    return heuristic;
+  }
 
   try {
     const resp = await classifierModel.invoke([

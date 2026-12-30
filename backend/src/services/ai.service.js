@@ -5,74 +5,83 @@ import { classifyTopic } from "./ai/topicClassifier.js";
 import { buildGraphPrompt, buildModuleGroupPrompt, buildSingleModulePrompt } from "./ai/promptTemplates.js";
 import { repairAndValidateGraph } from "./ai/graphValidator.js";
 
+const ollamaBaseUrl = process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434";
 const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
+const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX) || 4096;
 
 const ollamaModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0.1,
   maxRetries: 1,
   keepAlive: "30m",
-  numCtx: 4096,
-  numPredict: 3072,
+  numCtx: OLLAMA_NUM_CTX,
+  numPredict: 2048,
   repeatPenalty: 1.1,
 });
 
 const ollamaGraphJsonModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0.1,
   maxRetries: 1,
   keepAlive: "30m",
   format: "json",
-  numCtx: 4096,
-  numPredict: 3072,
+  numCtx: OLLAMA_NUM_CTX,
+  numPredict: 2048,
   repeatPenalty: 1.1,
 });
 
 const ollamaModuleModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0.1,
   maxRetries: 1,
   keepAlive: "30m",
   format: "json",
-  numCtx: 4096,
+  numCtx: OLLAMA_NUM_CTX,
   numPredict: 1400,
 });
 
 const singleModuleModels = {
   concepts: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 3072,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 1000,
   }),
   mcq: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 2048,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 850,
   }),
   test: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 2048,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 750,
   }),
   project: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 2048,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 800,
     repeatPenalty: 1.1,
   }),
@@ -215,7 +224,7 @@ Return ONLY a single valid JSON object matching this exact shape (no markdown, n
     { "from": "slug-1a", "to": "slug-1b", "relationship": "prerequisite" }
   ]
 }
-Keep total nodes between 15 and 22. Include 5 to 6 level-1 nodes and 2 to 3 level-2 nodes under EACH level-1 node.`;
+Keep total nodes between 13 and 19. Include 4 to 5 level-1 nodes and 2 to 3 level-2 nodes under EACH level-1 node. Keep every description concise (6 to 12 words).`;
 
 /**
  * Generates a domain-aware, validated 3-tier Knowledge Graph for any CS/Engineering topic.

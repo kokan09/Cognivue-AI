@@ -288,10 +288,10 @@ function TechSearchDropdown({
                     key={`${item.techId}-${item.topicId}`}
                     type="button"
                     className="dropdown-item"
-                    onClick={() => handleSelect(item.topicTitle || item.topicId)}
+                    onClick={() => handleSelect(item.title || item.topicTitle || item.topicId)}
                   >
                     <div className="dropdown-item-main">
-                      <strong className="dropdown-topic-title">{item.topicTitle}</strong>
+                      <strong className="dropdown-topic-title">{item.title || item.topicTitle}</strong>
                       <p className="dropdown-topic-summary">{item.techName}</p>
                     </div>
                   </button>
