@@ -4,6 +4,7 @@ import DashboardHeader from '../components/DashboardHeader'
 import Footer from '../components/Footer'
 import MasteryOverview from '../components/MasteryOverview'
 import CuriosityOverview from '../components/CuriosityOverview'
+import CollectiveCuriosityOverview from '../components/CollectiveCuriosityOverview'
 import { getSaved, getSummary } from '../service/behaviorService'
 import '../styles/main.css'
 import '../styles/components.css'
@@ -424,6 +425,7 @@ function InsightsPage({ theme, setTheme }) {
 
           {!isUnauthorized && <MasteryOverview />}
           {!isUnauthorized && <CuriosityOverview />}
+          {!isUnauthorized && <CollectiveCuriosityOverview />}
         </div>
 
         <Footer />
