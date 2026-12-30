@@ -54,6 +54,7 @@ function CuriosityOverview() {
   const { concepts, distribution, transitions, windowsDays, loading, error, refresh } = useCuriosity()
   const [selectedTopic, setSelectedTopic] = useState('')
   const [selectedState, setSelectedState] = useState('ALL')
+  const [breakdownExpanded, setBreakdownExpanded] = useState(false)
 
   const topicKeys = useMemo(
     () => [...new Set(concepts.map((c) => c.topicKey).filter(Boolean))],
@@ -218,17 +219,33 @@ function CuriosityOverview() {
 
           {/* Explainable concept list */}
           <article className="insights-card">
-            <div className="insights-card-header">
+            <div className="insights-card-header curiosity-collapsible-header">
               <h3 className="insights-card-title">Concept Curiosity Breakdown</h3>
-              <span className="insights-card-meta">
-                {selectedState === 'ALL'
-                  ? `${filteredConcepts.length} concepts`
-                  : `${filteredConcepts.length} ${STATE_LABELS[selectedState]?.toLowerCase() || ''}`}
-              </span>
+              <div className="curiosity-collapsible-actions">
+                <span className="insights-card-meta">
+                  {selectedState === 'ALL'
+                    ? `${filteredConcepts.length} concepts`
+                    : `${filteredConcepts.length} ${STATE_LABELS[selectedState]?.toLowerCase() || ''}`}
+                </span>
+                {filteredConcepts.length > 0 && (
+                  <button
+                    type="button"
+                    className="curiosity-expand-btn"
+                    onClick={() => setBreakdownExpanded((prev) => !prev)}
+                    aria-expanded={breakdownExpanded}
+                  >
+                    {breakdownExpanded ? 'Collapse' : `Expand all (${filteredConcepts.length})`}
+                  </button>
+                )}
+              </div>
             </div>
 
             {filteredConcepts.length === 0 ? (
               <p className="curiosity-empty-note">No concepts match the selected filter.</p>
+            ) : !breakdownExpanded ? (
+              <p className="curiosity-empty-note">
+                Details collapsed. Click <strong>Expand all</strong> to view all {filteredConcepts.length} concepts and reasons.
+              </p>
             ) : (
               <div className="curiosity-concept-list">
                 {filteredConcepts.map((concept) => {

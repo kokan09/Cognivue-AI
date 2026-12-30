@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 const STATE_LABELS = {
   INCREASING: 'Increasing',
   STABLE: 'Stable',
@@ -31,22 +33,40 @@ function formatDateTime(isoStr) {
 }
 
 function CuriosityHistory({ transitions = [] }) {
+  const [expanded, setExpanded] = useState(false)
+
   return (
     <article className="insights-card">
-      <div className="insights-card-header">
+      <div className="insights-card-header curiosity-collapsible-header">
         <h3 className="insights-card-title">State Transition History</h3>
-        <span className="insights-card-meta">
-          {transitions.length} {transitions.length === 1 ? 'transition' : 'transitions'}
-        </span>
+        <div className="curiosity-collapsible-actions">
+          <span className="insights-card-meta">
+            {transitions.length} {transitions.length === 1 ? 'transition' : 'transitions'}
+          </span>
+          {transitions.length > 0 && (
+            <button
+              type="button"
+              className="curiosity-expand-btn"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+            >
+              {expanded ? 'Collapse' : `Expand all (${transitions.length})`}
+            </button>
+          )}
+        </div>
       </div>
 
       {transitions.length === 0 ? (
         <p className="curiosity-empty-note">
           No historical curiosity transitions recorded yet.
         </p>
+      ) : !expanded ? (
+        <p className="curiosity-empty-note">
+          Timeline collapsed. Click <strong>Expand all</strong> to view all {transitions.length} transitions.
+        </p>
       ) : (
         <ol className="curiosity-history-list">
-          {transitions.slice(0, 12).map((entry, idx) => (
+          {transitions.map((entry, idx) => (
             <li
               key={`${entry.topicKey}-${entry.nodeId}-${entry.transitionKey || entry.t}-${idx}`}
               className="curiosity-history-item"

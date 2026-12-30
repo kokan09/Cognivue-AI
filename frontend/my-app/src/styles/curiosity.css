@@ -502,3 +502,33 @@
   color: var(--text-secondary);
   line-height: 1.5;
 }
+
+/* Collapsible header controls for Concept Curiosity Breakdown & State Transition History */
+.curiosity-collapsible-header {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.curiosity-collapsible-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.curiosity-expand-btn {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.curiosity-expand-btn:hover {
+  border-color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
