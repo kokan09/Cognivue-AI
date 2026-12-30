@@ -40,14 +40,17 @@ const classificationSchema = z.object({
   academicDiscipline: z.string(),
 });
 
-const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.1:8b";
+const ollamaBaseUrl = process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434";
+const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
 
 const classifierModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0,
   maxRetries: 1,
   keepAlive: "30m",
-  numCtx: 1024,
+  format: "json",
+  numCtx: 4096,
   numPredict: 256,
 });
 
@@ -181,24 +184,49 @@ export async function classifyTopic(rawTopic, options = {}) {
 
   const cleanTopic = check.cleanTopic;
 
-  try {
-    const structured = classifierModel.withStructuredOutput(classificationSchema);
-    const result = await structured.invoke([
-      new SystemMessage(`You are an expert Computer Science & Engineering curriculum classifier.
-Classify the user's searched topic into one of these exact categories:
-- "programming_language": Programming languages (Python, Java, C, C++, JavaScript, Rust, Go, etc.)
-- "web_development": Web frameworks & stacks (MERN Stack, React, Node.js, Express, REST APIs, Next.js, etc.)
-- "core_cs": Core undergraduate CS / Engineering subjects (Computer Networks, DBMS, Operating Systems, Object-Oriented Programming, Data Structures and Algorithms, Theory of Computation, Compiler Design, Computer Organization and Architecture, Software Engineering, Computer Graphics, etc.)
-- "advanced_cs": Advanced CS topics (Blockchain Technology, Distributed Systems, Cloud Computing, Cybersecurity, Artificial Intelligence, Machine Learning, Deep Learning, Generative AI, Information Retrieval, etc.)
-- "other_technical": Any other valid technical, math, electronics, engineering, science, business, management, or academic subject not listed above (e.g., Supply Chain Management, Operations Research, Discrete Mathematics, Embedded Systems, Economics — provide a clear specific categoryLabel).
-- "non_technical": Only random gibberish, single words with no educational meaning, pure entertainment/celebrity gossip, or recipes (set isTechnical=false and provide a helpful clarificationHint).
+  // Fast path: known programming/web/core/advanced CS topics don't need an extra LLM round-trip
+  const heuristic = heuristicFallbackClassify(cleanTopic, mode);
+  if (heuristic.category !== "other_technical") {
+    return heuristic;
+  }
 
+  try {
+    const resp = await classifierModel.invoke([
+      new SystemMessage(`You are an expert Computer Science & Engineering curriculum classifier.
+Classify the user's searched topic and return ONLY a single valid JSON object with these exact keys:
+{
+  "category": "programming_language" | "web_development" | "core_cs" | "advanced_cs" | "other_technical" | "non_technical",
+  "categoryLabel": "string",
+  "canonicalTopic": "string",
+  "isTechnical": true | false,
+  "isAmbiguous": true | false,
+  "clarificationHint": "",
+  "isCodeHeavy": true | false,
+  "recommendedTestStyle": "coding" | "problem_solving" | "conceptual",
+  "isAcademicCoreSubject": true | false,
+  "academicDiscipline": "string"
+}
 Rules:
-- Be accurate about whether the topic is code-heavy (isCodeHeavy=true for Python/Java/React/OOP/DSA, false for pure theory like TOC/CN/COA).
-- Set recommendedTestStyle to "coding" for programming/web/OOP/DSA, "problem_solving" for DBMS/CN/OS/TOC/Compiler/COA/ML, or "conceptual" for purely descriptive topics.
-- If mode is "academic", consider university engineering syllabi (such as Mumbai University Computer Engineering).`),
+- "programming_language": Python, Java, C, C++, JavaScript, Rust, Go, etc.
+- "web_development": MERN Stack, React, Node.js, Express, REST APIs, Next.js, etc.
+- "core_cs": CN, DBMS, OS, OOP, DSA, TOC, Compiler Design, COA, Software Engineering, etc.
+- "advanced_cs": Blockchain, Distributed Systems, Cloud, Cybersecurity, AI, ML, DL, etc.
+- "other_technical": Any other valid technical, math, engineering, QA, business, or academic subject.
+- "non_technical": Only gibberish, entertainment gossip, or recipes (set isTechnical=false).
+- Set isCodeHeavy=true for coding subjects, false for theory/conceptual.
+- Return ONLY JSON, no markdown fences, no commentary.`),
       new HumanMessage(`Topic: "${cleanTopic}"\nLearning mode: ${mode}\nScope: ${scope}`),
     ]);
+
+    const rawText = Array.isArray(resp?.content)
+      ? resp.content.map((b) => (typeof b === "string" ? b : b.text ?? "")).join("")
+      : String(resp?.content ?? "");
+    const cleanedJson = rawText
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+    const parsed = classificationSchema.safeParse(JSON.parse(cleanedJson));
+    const result = parsed.success ? parsed.data : heuristicFallbackClassify(cleanTopic, mode);
 
     if (!result || !result.isTechnical || result.category === "non_technical") {
       const hint =

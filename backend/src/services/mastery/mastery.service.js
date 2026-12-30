@@ -293,13 +293,18 @@ function buildPrereqMap(graph, topicKey) {
     const prereqMap = {};
     const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
     const nodeIds = new Set(nodes.map((n) => n.id));
+    // Root topic nodes (parentId === null or level === 0) are structural headers,
+    // not assessable concepts, so they must not block level-1 concepts in the frontier.
+    const rootNodeIds = new Set(
+        nodes.filter((n) => n.parentId === null || n.level === 0).map((n) => n.id)
+    );
 
     for (const node of nodes) {
         const cid = `${topicKey}::${node.id}`;
         const set = new Set();
         if (Array.isArray(node.prerequisites)) {
             for (const pid of node.prerequisites) {
-                if (nodeIds.has(pid)) set.add(`${topicKey}::${pid}`);
+                if (nodeIds.has(pid) && !rootNodeIds.has(pid)) set.add(`${topicKey}::${pid}`);
             }
         }
         prereqMap[cid] = [...set];
@@ -309,6 +314,7 @@ function buildPrereqMap(graph, topicKey) {
     for (const edge of edges) {
         if (edge?.relationship !== "prerequisite" && edge?.relationship !== "PREREQUISITE_OF") continue;
         if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue;
+        if (rootNodeIds.has(edge.from)) continue;
         const target = `${topicKey}::${edge.to}`;
         const prereq = `${topicKey}::${edge.from}`;
         if (!prereqMap[target]) prereqMap[target] = [];

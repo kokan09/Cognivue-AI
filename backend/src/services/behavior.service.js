@@ -5,6 +5,7 @@ import SavedItem from "../models/SavedItem.model.js";
 import { computeBehaviourEvent } from "./mastery/behaviour.service.js";
 import { applyEvent } from "./mastery/mastery.service.js";
 import { markRecommendationFollowed } from "./frontier/frontier.service.js";
+import { processCuriosityForBatch } from "./curiosity/curiosity.service.js";
 
 export const MAX_DURATION_MS = 30 * 60 * 1000; // 30 minutes
 const CONCEPTS_COMPLETE_MS = 20 * 1000; // 20 seconds active time
@@ -362,6 +363,15 @@ export async function recordEventsBatch(userId, rawEvents) {
         } catch (followErr) {
             console.error("Frontier follow tracking error:", followErr);
         }
+    }
+
+    // Fail-safe TCDM curiosity update trigger (completely independent of KMM)
+    try {
+        const curiosityEvents =
+            revisitDocs.length > 0 ? [...sanitizedDocs, ...revisitDocs] : sanitizedDocs;
+        await processCuriosityForBatch(ownerId, curiosityEvents);
+    } catch (curiosityError) {
+        console.error("TCDM curiosity trigger error:", curiosityError);
     }
 
     return { accepted: inserted.length };

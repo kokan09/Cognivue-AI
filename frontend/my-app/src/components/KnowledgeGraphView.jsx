@@ -232,9 +232,15 @@ function KnowledgeGraphView({
 
   // Reset to Level 0 whenever tech changes
   useEffect(() => {
+    if (modulesAbortRef.current) {
+      modulesAbortRef.current.abort()
+      modulesAbortRef.current = null
+    }
     setIsRootExpanded(false)
     setExpandedConceptId(null)
     setActiveSubnode(null)
+    setModulesByNode({})
+    setModuleStatusByNode({})
     openedNodesRef.current = new Set()
   }, [graphData?.tech?.name])
 

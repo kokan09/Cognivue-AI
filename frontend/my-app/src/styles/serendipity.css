@@ -1,0 +1,301 @@
+/* Cross-Domain Serendipity Model (CDSM) — clean monochrome theme-aware styling */
+
+.serendipity-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.serendipity-header {
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.serendipity-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.serendipity-summary-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.serendipity-stat-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease;
+}
+
+.serendipity-stat-btn:hover,
+.serendipity-stat-btn.is-selected {
+  border-color: var(--text-primary);
+}
+
+.serendipity-stat-label {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-secondary);
+}
+
+.serendipity-stat-val {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.serendipity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.serendipity-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.serendipity-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.serendipity-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.serendipity-domain-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.serendipity-domain-tag {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.serendipity-arrow-sep {
+  margin: 0 6px;
+  color: var(--text-secondary);
+}
+
+.serendipity-card-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.serendipity-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.serendipity-badge {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--text-primary);
+  color: var(--text-primary);
+}
+
+.serendipity-meta-mono {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.serendipity-explanation {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.serendipity-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.serendipity-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.serendipity-action-btn,
+.serendipity-toggle-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.serendipity-action-btn:hover,
+.serendipity-toggle-btn:hover {
+  border-color: var(--text-primary);
+}
+
+.serendipity-action-btn.is-active {
+  background: var(--text-primary);
+  color: var(--surface);
+  border-color: var(--text-primary);
+}
+
+.serendipity-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.serendipity-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.serendipity-bridge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.serendipity-bridge-segment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.serendipity-bridge-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.serendipity-bridge-node.is-bridge {
+  border-style: dashed;
+}
+
+.serendipity-bridge-role {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.serendipity-bridge-domain {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.serendipity-bridge-connector {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.serendipity-bridge-arrow {
+  font-size: 16px;
+  color: var(--text-primary);
+}
+
+.serendipity-bridge-rel {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.serendipity-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.serendipity-evidence-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.serendipity-evidence-label {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.serendipity-evidence-val {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.serendipity-reasons {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.serendipity-expand-row {
+  display: flex;
+  justify-content: center;
+}
+
+.serendipity-footnote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}

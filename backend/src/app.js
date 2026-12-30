@@ -13,6 +13,9 @@ import knowledgeGraphRoutes from "./routes/knowledgeGraph.route.js";
 import behaviorRoutes from "./routes/behavior.route.js";
 import masteryRoutes from "./routes/mastery.route.js";
 import frontierRoutes from "./routes/frontier.route.js";
+import curiosityRoutes from "./routes/curiosity.route.js";
+import collectiveCuriosityRoutes from "./routes/collectiveCuriosity.route.js";
+import serendipityRoutes from "./routes/serendipity.route.js";
 
 const app = express();
 
@@ -36,6 +39,9 @@ app.use("/api/youtube", youtubeRoutes);
 app.use("/api/behavior", behaviorRoutes);
 app.use("/api/mastery", masteryRoutes);
 app.use("/api/frontier", frontierRoutes);
+app.use("/api/curiosity", curiosityRoutes);
+app.use("/api/collective-curiosity", collectiveCuriosityRoutes);
+app.use("/api/serendipity", serendipityRoutes);
 
 app.get("/", (req, res) => {
     res.status(200).json({

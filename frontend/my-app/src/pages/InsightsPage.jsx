@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom'
 import DashboardHeader from '../components/DashboardHeader'
 import Footer from '../components/Footer'
 import MasteryOverview from '../components/MasteryOverview'
+import CuriosityOverview from '../components/CuriosityOverview'
+import CollectiveCuriosityOverview from '../components/CollectiveCuriosityOverview'
+import CrossDomainDiscovery from '../components/CrossDomainDiscovery'
 import { getSaved, getSummary } from '../service/behaviorService'
 import '../styles/main.css'
 import '../styles/components.css'
@@ -57,6 +60,8 @@ function InsightsPage({ theme, setTheme }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [isUnauthorized, setIsUnauthorized] = useState(false)
+  const [searchesExpanded, setSearchesExpanded] = useState(false)
+  const [transitionsExpanded, setTransitionsExpanded] = useState(false)
 
   const loadInsights = useCallback(async () => {
     setLoading(true)
@@ -351,11 +356,31 @@ function InsightsPage({ theme, setTheme }) {
 
               <div className="insights-grid-two">
                 <section className="insights-card">
-                  <div className="insights-card-header">
+                  <div className="insights-card-header curiosity-collapsible-header">
                     <h2 className="insights-card-title">Recent Searches</h2>
-                    <span className="insights-card-meta">Last 10</span>
+                    <div className="curiosity-collapsible-actions">
+                      <span className="insights-card-meta">
+                        {lastSearches.length > 0 ? `${lastSearches.length} recent` : 'Last 10'}
+                      </span>
+                      {lastSearches.length > 0 && (
+                        <button
+                          type="button"
+                          className="curiosity-expand-btn"
+                          onClick={() => setSearchesExpanded((prev) => !prev)}
+                          aria-expanded={searchesExpanded}
+                        >
+                          {searchesExpanded ? 'Collapse' : `Expand (${lastSearches.length})`}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {lastSearches.length > 0 ? (
+                  {lastSearches.length === 0 ? (
+                    <p className="insights-muted-empty">No recent searches yet.</p>
+                  ) : !searchesExpanded ? (
+                    <p className="insights-muted-empty">
+                      List collapsed. Click <strong>Expand</strong> to view your recent searches.
+                    </p>
+                  ) : (
                     <ul className="insights-simple-list">
                       {lastSearches.map((item, idx) => (
                         <li key={`${item.query}-${item.createdAt}-${idx}`} className="insights-list-item">
@@ -367,17 +392,35 @@ function InsightsPage({ theme, setTheme }) {
                         </li>
                       ))}
                     </ul>
-                  ) : (
-                    <p className="insights-muted-empty">No recent searches yet.</p>
                   )}
                 </section>
 
                 <section className="insights-card">
-                  <div className="insights-card-header">
+                  <div className="insights-card-header curiosity-collapsible-header">
                     <h2 className="insights-card-title">Topic Transitions</h2>
-                    <span className="insights-card-meta">Switch paths</span>
+                    <div className="curiosity-collapsible-actions">
+                      <span className="insights-card-meta">
+                        {topicTransitions.length > 0 ? `${topicTransitions.length} paths` : 'Switch paths'}
+                      </span>
+                      {topicTransitions.length > 0 && (
+                        <button
+                          type="button"
+                          className="curiosity-expand-btn"
+                          onClick={() => setTransitionsExpanded((prev) => !prev)}
+                          aria-expanded={transitionsExpanded}
+                        >
+                          {transitionsExpanded ? 'Collapse' : `Expand (${topicTransitions.length})`}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {topicTransitions.length > 0 ? (
+                  {topicTransitions.length === 0 ? (
+                    <p className="insights-muted-empty">Switch between topics to track learning transitions.</p>
+                  ) : !transitionsExpanded ? (
+                    <p className="insights-muted-empty">
+                      List collapsed. Click <strong>Expand</strong> to view your topic transition paths.
+                    </p>
+                  ) : (
                     <ul className="insights-simple-list">
                       {topicTransitions.map((tr) => (
                         <li key={`${tr.from}-${tr.to}`} className="insights-list-item">
@@ -390,8 +433,6 @@ function InsightsPage({ theme, setTheme }) {
                         </li>
                       ))}
                     </ul>
-                  ) : (
-                    <p className="insights-muted-empty">Switch between topics to track learning transitions.</p>
                   )}
                 </section>
               </div>
@@ -423,6 +464,9 @@ function InsightsPage({ theme, setTheme }) {
           )}
 
           {!isUnauthorized && <MasteryOverview />}
+          {!isUnauthorized && <CuriosityOverview />}
+          {!isUnauthorized && <CollectiveCuriosityOverview />}
+          {!isUnauthorized && <CrossDomainDiscovery />}
         </div>
 
         <Footer />

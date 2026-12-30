@@ -5,9 +5,12 @@ import { classifyTopic } from "./ai/topicClassifier.js";
 import { buildGraphPrompt, buildModuleGroupPrompt, buildSingleModulePrompt } from "./ai/promptTemplates.js";
 import { repairAndValidateGraph } from "./ai/graphValidator.js";
 
-const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.1:8b";
+const ollamaBaseUrl = process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434";
+const ollamaModelName = process.env.OLLAMA_MODEL || "llama3.2";
+const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX) || 4096;
 
 const ollamaModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0.1,
   maxRetries: 1,
@@ -37,52 +40,70 @@ const ollamaStage2Model = new ChatOllama({
   numPredict: 1200,
 });
 
-const ollamaModuleModel = new ChatOllama({
+const ollamaGraphJsonModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
   model: ollamaModelName,
   temperature: 0.1,
   maxRetries: 1,
   keepAlive: "30m",
   format: "json",
-  numCtx: 4096,
+  numCtx: OLLAMA_NUM_CTX,
+  numPredict: 2048,
+  repeatPenalty: 1.1,
+});
+
+const ollamaModuleModel = new ChatOllama({
+  baseUrl: ollamaBaseUrl,
+  model: ollamaModelName,
+  temperature: 0.1,
+  maxRetries: 1,
+  keepAlive: "30m",
+  format: "json",
+  numCtx: OLLAMA_NUM_CTX,
   numPredict: 1400,
 });
 
 const singleModuleModels = {
   concepts: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 3072,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 1000,
   }),
   mcq: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 2048,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 850,
   }),
   test: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 2048,
+    numCtx: OLLAMA_NUM_CTX,
     numPredict: 750,
   }),
   project: new ChatOllama({
+    baseUrl: ollamaBaseUrl,
     model: ollamaModelName,
     temperature: 0.1,
     maxRetries: 1,
     keepAlive: "30m",
     format: "json",
-    numCtx: 2048,
-    numPredict: 550,
+    numCtx: OLLAMA_NUM_CTX,
+    numPredict: 800,
+    repeatPenalty: 1.1,
   }),
 };
 
@@ -111,6 +132,119 @@ const mcqDifficultySchema = z
   .enum(["easy", "medium", "hard"])
   .optional()
   .default("medium");
+
+function extractTextContent(resp) {
+  return Array.isArray(resp?.content)
+    ? resp.content
+        .map((block) => (typeof block === "string" ? block : block.text ?? ""))
+        .join("")
+    : String(resp?.content ?? "");
+}
+
+function unwrapGraphPayload(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  if (Array.isArray(parsed.nodes)) return parsed;
+  for (const key of ["graph", "knowledgeGraph", "data", "result", "properties"]) {
+    if (parsed[key] && typeof parsed[key] === "object" && Array.isArray(parsed[key].nodes)) {
+      return parsed[key];
+    }
+  }
+  return null;
+}
+
+function parseGraphJsonResilient(rawText, topic) {
+  const cleaned = String(rawText || "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  // 1. Direct JSON parse
+  try {
+    const direct = unwrapGraphPayload(JSON.parse(cleaned));
+    if (direct) return direct;
+  } catch {
+    // Fall through to recovery
+  }
+
+  // 2. Outermost {...} block
+  const startIdx = cleaned.indexOf("{");
+  const endIdx = cleaned.lastIndexOf("}");
+  if (startIdx >= 0 && endIdx > startIdx) {
+    try {
+      const sliced = unwrapGraphPayload(JSON.parse(cleaned.slice(startIdx, endIdx + 1)));
+      if (sliced) return sliced;
+    } catch {
+      // Fall through to truncated-array recovery
+    }
+  }
+
+  // 3. Recover complete node objects if Ollama truncated the closing brackets
+  const nodesMarker = cleaned.indexOf('"nodes"');
+  if (nodesMarker >= 0) {
+    const arrStart = cleaned.indexOf("[", nodesMarker);
+    if (arrStart >= 0) {
+      const slice = cleaned.slice(arrStart + 1);
+      const recoveredNodes = [];
+      let depth = 0;
+      let objStart = -1;
+      let inStr = false;
+      let escaped = false;
+      for (let i = 0; i < slice.length; i += 1) {
+        const ch = slice[i];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\" && inStr) {
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (inStr) continue;
+        if (ch === "{") {
+          if (depth === 0) objStart = i;
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0 && objStart >= 0) {
+            try {
+              const obj = JSON.parse(slice.slice(objStart, i + 1));
+              if (obj && typeof obj.title === "string" && obj.title.trim()) {
+                recoveredNodes.push(obj);
+              }
+            } catch {
+              // Skip malformed partial node
+            }
+            objStart = -1;
+          }
+        }
+      }
+      if (recoveredNodes.length >= 4) {
+        return { rootTopic: topic, nodes: recoveredNodes, edges: [] };
+      }
+    }
+  }
+
+  return null;
+}
+
+const GRAPH_JSON_FORMAT_INSTRUCTIONS = `
+Return ONLY a single valid JSON object matching this exact shape (no markdown, no extra text):
+{
+  "rootTopic": "<exact requested topic>",
+  "nodes": [
+    { "id": "root", "title": "<exact requested topic>", "description": "<1 short sentence>", "level": 0, "parentId": null, "prerequisites": [] },
+    { "id": "slug-1", "title": "<Level 1 Concept>", "description": "<1 short sentence>", "level": 1, "parentId": "root", "prerequisites": [] },
+    { "id": "slug-1a", "title": "<Level 2 Sub-concept>", "description": "<1 short sentence>", "level": 2, "parentId": "slug-1", "prerequisites": [] }
+  ],
+  "edges": [
+    { "from": "slug-1a", "to": "slug-1b", "relationship": "prerequisite" }
+  ]
+}
+Keep total nodes between 13 and 19. Include 4 to 5 level-1 nodes and 2 to 3 level-2 nodes under EACH level-1 node. Keep every description concise (6 to 12 words).`;
 
 /**
  * Safely parses a complete Ollama JSON response and detects token-limit truncation.
@@ -555,7 +689,7 @@ async function invokeModuleGroup(group, topic, nodeTitle, classification, option
     options
   );
 
-  const model = singleModuleModels[normalizedType] || ollamaModuleModel;
+  const model = ollamaModuleModel;
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {

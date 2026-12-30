@@ -253,7 +253,9 @@ function HomePage({ theme, setTheme }) {
       setSelectedConceptId(concept.id)
     }
     setSelectedModule(mod)
-    setIsModalOpen(true)
+    // KnowledgeGraphView already opens the Ollama-connected ConceptDetailPanel for the selected node;
+    // do not open the legacy static ModuleDetailPanel overlay on top of it.
+    setIsModalOpen(false)
   }
 
   const activeConcept = graphData?.conceptNodes?.find(c => c.id === selectedConceptId) || graphData?.conceptNodes?.[0] || null
